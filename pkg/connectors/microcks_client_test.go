@@ -544,6 +544,9 @@ func TestMicrocksClientTimeout(t *testing.T) {
 				})
 			}
 		})
+	}
+}
+
 func createExpiredJWT(t *testing.T, exp time.Time) string {
 	t.Helper()
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.RegisteredClaims{
