@@ -686,19 +686,25 @@ func TestRefreshAuthToken_ExpiredRefreshTokenRequiresLogin(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/keycloak/config":
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			if err := json.NewEncoder(w).Encode(map[string]any{
 				"enabled": true, "auth-server-url": mockServer.URL, "realm": "microcks",
-			})
+			}); err != nil {
+				t.Errorf("failed to encode Keycloak config: %v", err)
+			}
 		case "/realms/microcks/.well-known/openid-configuration":
-			_ = json.NewEncoder(w).Encode(map[string]string{
+			if err := json.NewEncoder(w).Encode(map[string]string{
 				"authorization_endpoint": mockServer.URL + "/realms/microcks/protocol/openid-connect/auth",
 				"token_endpoint":         mockServer.URL + "/realms/microcks/protocol/openid-connect/token",
-			})
+			}); err != nil {
+				t.Errorf("failed to encode OIDC configuration: %v", err)
+			}
 		case "/realms/microcks/protocol/openid-connect/token":
 			w.WriteHeader(http.StatusBadRequest)
-			_ = json.NewEncoder(w).Encode(map[string]string{
+			if err := json.NewEncoder(w).Encode(map[string]string{
 				"error": "invalid_grant", "error_description": "refresh token is not active",
-			})
+			}); err != nil {
+				t.Errorf("failed to encode token error response: %v", err)
+			}
 		default:
 			t.Fatalf("unexpected request to: %s", r.URL.Path)
 		}
