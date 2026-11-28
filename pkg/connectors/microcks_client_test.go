@@ -18,7 +18,9 @@ package connectors
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -485,6 +487,65 @@ func createExpiredJWT(t *testing.T, exp time.Time) string {
 	return tokenString
 }
 
+func createDummyJWT(exp int64) string {
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
+	payload := base64.RawURLEncoding.EncodeToString([]byte(fmt.Sprintf(`{"exp":%d}`, exp)))
+	return header + "." + payload + "."
+}
+
+func createJWTWithPayload(payload string) string {
+	header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
+	return header + "." + base64.RawURLEncoding.EncodeToString([]byte(payload)) + "."
+}
+
+func TestAccessTokenNeedsRefresh(t *testing.T) {
+	now := time.Now().Unix()
+	tests := []struct {
+		name        string
+		token       string
+		wantRefresh bool
+		wantErr     bool
+	}{
+		{name: "fresh token", token: createDummyJWT(now + 3600)},
+		{name: "near expiry", token: createDummyJWT(now + 5), wantRefresh: true},
+		{name: "expiry boundary", token: createDummyJWT(now), wantRefresh: true},
+		{name: "expired token", token: createDummyJWT(now - 3600), wantRefresh: true},
+		{name: "missing expiry", token: createJWTWithPayload(`{"sub":"user"}`), wantRefresh: true},
+		{name: "non numeric expiry", token: createJWTWithPayload(`{"exp":"later"}`), wantErr: true},
+		{name: "malformed token", token: "not-a-jwt", wantErr: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotRefresh, err := accessTokenNeedsRefresh(tt.token)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("accessTokenNeedsRefresh error = %v, want error = %t", err, tt.wantErr)
+			}
+			if gotRefresh != tt.wantRefresh {
+				t.Fatalf("accessTokenNeedsRefresh = %t, want %t", gotRefresh, tt.wantRefresh)
+			}
+		})
+	}
+}
+
+func TestRefreshAuthToken_ValidTokenNoRefresh(t *testing.T) {
+	dummyToken := createDummyJWT(time.Now().Add(time.Hour).Unix())
+	localCfg := &config.LocalConfig{
+		CurrentContext: "test-context",
+		Contexts:       []config.ContextRef{{Name: "test-context", Server: "localhost", User: "test-user"}},
+		Servers:        []config.Server{{Name: "localhost", Server: "localhost"}},
+		Users:          []config.User{{Name: "test-user", AuthToken: dummyToken, RefreshToken: "some-refresh-token"}},
+	}
+
+	client := &microcksClient{ctx: context.Background(), AuthToken: dummyToken, RefreshToken: "some-refresh-token"}
+	if err := client.refreshAuthToken(localCfg, "test-context", ""); err != nil {
+		t.Fatalf("refreshAuthToken failed: %v", err)
+	}
+	if client.AuthToken != dummyToken {
+		t.Errorf("expected AuthToken to remain %q, got %q", dummyToken, client.AuthToken)
+	}
+}
+
 func TestRefreshAuthToken_PersistsTokensAgainstContextUser(t *testing.T) {
 	expiredToken := createExpiredJWT(t, time.Now().Add(-1*time.Hour))
 	tmpDir := t.TempDir()
@@ -607,5 +668,70 @@ func TestRefreshAuthToken_PersistsTokensAgainstContextUser(t *testing.T) {
 		if u.Name == contextName {
 			t.Errorf("unexpected orphan user %q created in config", contextName)
 		}
+	}
+}
+
+func TestRefreshAuthToken_ExpiredRefreshTokenRequiresLogin(t *testing.T) {
+	expiredToken := createDummyJWT(time.Now().Add(-time.Hour).Unix())
+	localCfg := &config.LocalConfig{
+		CurrentContext: "test-context",
+		Contexts:       []config.ContextRef{{Name: "test-context", Server: "http://localhost", User: "test-context"}},
+		Servers:        []config.Server{{Server: "http://localhost"}},
+		Users:          []config.User{{Name: "test-context", AuthToken: expiredToken, RefreshToken: "expired-refresh-token"}},
+		Auths:          []config.Auth{{Server: "http://localhost", ClientId: "cli", ClientSecret: "secret"}},
+	}
+
+	var mockServer *httptest.Server
+	mockServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/keycloak/config":
+			if err := json.NewEncoder(w).Encode(map[string]any{
+				"enabled": true, "auth-server-url": mockServer.URL, "realm": "microcks",
+			}); err != nil {
+				t.Errorf("failed to encode Keycloak config: %v", err)
+			}
+		case "/realms/microcks/.well-known/openid-configuration":
+			if err := json.NewEncoder(w).Encode(map[string]string{
+				"authorization_endpoint": mockServer.URL + "/realms/microcks/protocol/openid-connect/auth",
+				"token_endpoint":         mockServer.URL + "/realms/microcks/protocol/openid-connect/token",
+			}); err != nil {
+				t.Errorf("failed to encode OIDC configuration: %v", err)
+			}
+		case "/realms/microcks/protocol/openid-connect/token":
+			w.WriteHeader(http.StatusBadRequest)
+			if err := json.NewEncoder(w).Encode(map[string]string{
+				"error": "invalid_grant", "error_description": "refresh token is not active",
+			}); err != nil {
+				t.Errorf("failed to encode token error response: %v", err)
+			}
+		default:
+			t.Fatalf("unexpected request to: %s", r.URL.Path)
+		}
+	}))
+	defer mockServer.Close()
+
+	apiURL, err := url.Parse(mockServer.URL + "/api/")
+	if err != nil {
+		t.Fatalf("failed to parse URL: %v", err)
+	}
+
+	client := &microcksClient{
+		ctx:          context.Background(),
+		APIURL:       apiURL,
+		AuthToken:    expiredToken,
+		RefreshToken: "expired-refresh-token",
+		httpClient:   mockServer.Client(),
+	}
+
+	err = client.refreshAuthToken(localCfg, "test-context", filepath.Join(t.TempDir(), "config.yaml"))
+	if err == nil {
+		t.Fatal("refreshAuthToken returned nil error")
+	}
+	if got := microckserrors.KindOf(err); got != microckserrors.KindUsage {
+		t.Fatalf("KindOf = %v, want %v (error: %v)", got, microckserrors.KindUsage, err)
+	}
+	if !strings.Contains(err.Error(), "microcks login") {
+		t.Fatalf("error %q does not tell the user to log in again", err.Error())
 	}
 }
