@@ -27,6 +27,8 @@ Example output:
     "context.use.json",
     "context.delete",
     "context.delete.json",
+    "config.show",
+    "config.show.json",
     "instance.start",
     "instance.start.json",
     "instance.stop",
@@ -63,6 +65,8 @@ Example output:
 | `context.use.json` | Select a context and return the selection as JSON |
 | `context.delete` | Delete a configured context |
 | `context.delete.json` | Delete a context and return the result as JSON |
+| `config.show` | Show the active context as text without exposing tokens |
+| `config.show.json` | Show the active context using the stable JSON contract |
 | `instance.start` | Start a local Microcks container |
 | `instance.start.json` | Start an instance and return its server/context as JSON |
 | `instance.stop` | Stop a local Microcks container |

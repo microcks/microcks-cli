@@ -47,6 +47,8 @@ func TestCapabilitiesCommandOutputsJSON(t *testing.T) {
 		"context.use.json",
 		"context.delete",
 		"context.delete.json",
+		"config.show",
+		"config.show.json",
 		"instance.start",
 		"instance.start.json",
 		"instance.stop",
