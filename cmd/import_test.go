@@ -16,7 +16,10 @@
 
 package cmd
 
-import "testing"
+import (
+	stderrors "errors"
+	"testing"
+)
 
 func TestParseImportFileArg(t *testing.T) {
 	tests := []struct {
@@ -79,5 +82,31 @@ func TestParseImportFileArg(t *testing.T) {
 				t.Errorf("mainArtifact = %t, want %t", gotMainArtifact, tt.wantMainArtifact)
 			}
 		})
+	}
+}
+
+func TestImportArtifactsContinuesAfterFailure(t *testing.T) {
+	client := &MockMicrocksClient{
+		FailedFiles: map[string]error{
+			"bad.yaml": stderrors.New("connection refused"),
+		},
+	}
+
+	results := importArtifacts(client, "good1.yaml:true,bad.yaml:true,good2.yaml:true")
+
+	if client.UploadCalls != 3 {
+		t.Fatalf("UploadArtifact called %d times, want 3", client.UploadCalls)
+	}
+	if len(results) != 3 {
+		t.Fatalf("got %d results, want 3", len(results))
+	}
+	if results[0].Error != "" || results[0].File != "good1.yaml" {
+		t.Errorf("first result = %+v, want successful good1.yaml import", results[0])
+	}
+	if results[1].Error != "connection refused" || results[1].File != "bad.yaml" {
+		t.Errorf("second result = %+v, want failed bad.yaml import", results[1])
+	}
+	if results[2].Error != "" || results[2].File != "good2.yaml" {
+		t.Errorf("third result = %+v, want successful good2.yaml import", results[2])
 	}
 }
