@@ -15,7 +15,7 @@
  */
 
 // Package output renders a completed Microcks TestResult in a selectable format
-// (text, json, yaml, github-actions) for the `microcks test --output` flag.
+// (text, json, yaml, github-actions, junit) for the `microcks test --output` flag.
 package output
 
 import (
@@ -32,6 +32,7 @@ const (
 	FormatJSON          OutputFormat = "json"
 	FormatYAML          OutputFormat = "yaml"
 	FormatGitHubActions OutputFormat = "github-actions"
+	FormatJUnit         OutputFormat = "junit"
 )
 
 // Formatter renders a completed TestResult for a chosen output target. The
@@ -68,15 +69,17 @@ func NewFormatter(format OutputFormat, opts ...Option) (Formatter, error) {
 		return &YAMLFormatter{}, nil
 	case FormatGitHubActions:
 		return &GitHubActionsFormatter{artifactPath: c.artifactPath}, nil
+	case FormatJUnit:
+		return &JUnitFormatter{}, nil
 	default:
-		return nil, fmt.Errorf("unsupported output format %q (use: text, json, yaml, github-actions)", format)
+		return nil, fmt.Errorf("unsupported output format %q (use: text, json, yaml, github-actions, junit)", format)
 	}
 }
 
 // IsValid reports whether s is a supported output format.
 func IsValid(s string) bool {
 	switch OutputFormat(s) {
-	case FormatText, FormatJSON, FormatYAML, FormatGitHubActions:
+	case FormatText, FormatJSON, FormatYAML, FormatGitHubActions, FormatJUnit:
 		return true
 	}
 	return false
