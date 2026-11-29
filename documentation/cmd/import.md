@@ -17,6 +17,9 @@ microcks import ./api.yaml:false,./schema.json:true
 # Import and watch file for changes
 microcks import ./api.yaml --watch
 
+# Watch using a context from a custom configuration
+microcks --config ./dev.yml --microcks-context team import ./api.yaml --watch
+
 # Import specification to microcks without first running `microcks login`
 microcks import ./api.yaml \
     --microcksURL <microcks-url> \ 
@@ -45,3 +48,12 @@ microcks import ./api.yaml --microcksURL <microcks-url>
 | `--keycloakClientId`     | Keycloak Realm Service Account ClientId     |
 | `--keycloakClientSecret` | Keycloak Realm Service Account ClientSecret |
 | `--microcksURL`          | Microcks API URL                            |
+
+When importing through a saved context, watch mode records the absolute config
+path and reuses it for subsequent imports, including after restarting the
+standalone watcher. A missing recorded config causes an error.
+
+Each watched file has one associated config. Registering it with a different
+config replaces its previous context association. Older watch entries without a
+config path retain their default-config behavior; rerun `import --watch` with the
+desired `--config` to update them.

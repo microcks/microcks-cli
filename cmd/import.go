@@ -76,6 +76,7 @@ func NewImportCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command
 
 			// Prepare Microcks client.
 			var mc connectors.MicrocksClient
+			var watchConfigPath string
 
 			if globalClientOpts.ServerAddr != "" && globalClientOpts.ClientId != "" && globalClientOpts.ClientSecret != "" {
 				// Create client with server address.
@@ -131,6 +132,14 @@ func NewImportCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command
 				if err != nil {
 					return err
 				}
+				if watch {
+					// Keep the config usable when the standalone watcher starts
+					// from a different working directory.
+					watchConfigPath, err = filepath.Abs(globalClientOpts.ConfigPath)
+					if err != nil {
+						return errors.Wrap(errors.KindEnvironment, err)
+					}
+				}
 			}
 
 			// Handle multiple specification files separated by comma.
@@ -181,6 +190,7 @@ func NewImportCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command
 						FilePath:     f,
 						Context:      []string{globalClientOpts.Context},
 						MainArtifact: mainArtifact,
+						ConfigPath:   watchConfigPath,
 					})
 
 					// Write watch file.

@@ -16,6 +16,8 @@
 package config
 
 import (
+	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -67,5 +69,44 @@ func TestRemoveInstance_NoDuplicatesAfterRecreate(t *testing.T) {
 		if i.Name == "microcks" && i.ContainerID != "new-id-789" {
 			t.Errorf("expected new-id-789, got %s", i.ContainerID)
 		}
+	}
+}
+
+func TestWatchEntryContextsAreScopedToConfig(t *testing.T) {
+	for _, previousConfig := range []string{"", "other.yml", "selected.yml"} {
+		t.Run("previous config "+previousConfig, func(t *testing.T) {
+			cfg := WatchConfig{Entries: []WatchEntry{{
+				FilePath: "api.yml", Context: []string{"old-context"}, ConfigPath: previousConfig,
+			}}}
+			cfg.UpsertEntry(WatchEntry{
+				FilePath: "api.yml", Context: []string{"team"}, ConfigPath: "selected.yml", MainArtifact: true,
+			})
+			if len(cfg.Entries) != 1 {
+				t.Fatalf("entries = %d, want 1", len(cfg.Entries))
+			}
+			entry := cfg.Entries[0]
+			if entry.ConfigPath != "selected.yml" || !entry.MainArtifact || !slices.Contains(entry.Context, "team") {
+				t.Fatalf("updated entry = %+v", entry)
+			}
+			if got, want := slices.Contains(entry.Context, "old-context"), previousConfig == "selected.yml"; got != want {
+				t.Fatalf("retained old context = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestWatchEntryPreservesLegacyContextsForDefaultConfig(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MICROCKS_CONFIG_DIR", dir)
+	defaultConfig := filepath.Join(dir, "config")
+	cfg := WatchConfig{Entries: []WatchEntry{{
+		FilePath: "api.yml", Context: []string{"old-context"},
+	}}}
+	cfg.UpsertEntry(WatchEntry{
+		FilePath: "api.yml", Context: []string{"team"}, ConfigPath: defaultConfig,
+	})
+	entry := cfg.Entries[0]
+	if entry.ConfigPath != defaultConfig || !slices.Equal(entry.Context, []string{"team", "old-context"}) {
+		t.Fatalf("upgrading a legacy entry lost its default-config contexts: %+v", entry)
 	}
 }

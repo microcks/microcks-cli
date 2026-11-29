@@ -85,6 +85,7 @@ type WatchEntry struct {
 	FilePath     string   `yaml:"filePath"`
 	Context      []string `yaml:"context"`
 	MainArtifact bool     `yaml:"mainartifact"`
+	ConfigPath   string   `yaml:"configPath,omitempty"`
 }
 
 // ReadLocalConfig loads up the local configuration file. Returns nil if config does not exist
@@ -389,8 +390,19 @@ func (l *LocalConfig) RemoveAuth(server string) bool {
 func (w *WatchConfig) UpsertEntry(entry WatchEntry) {
 	for i, e := range w.Entries {
 		if e.FilePath == entry.FilePath {
+			sameConfig := e.ConfigPath == entry.ConfigPath
+			// Legacy entries implicitly use the default config. Recording its
+			// absolute path should not discard their existing contexts.
+			if e.ConfigPath == "" && entry.ConfigPath != "" {
+				defaultPath, err := DefaultLocalConfigPath()
+				if err == nil {
+					defaultPath, err = filepath.Abs(defaultPath)
+					sameConfig = err == nil && defaultPath == entry.ConfigPath
+				}
+			}
 			contexts := w.Entries[i].Context
-			if !slices.Contains(contexts, entry.Context[0]) {
+			// Context names from different configs can refer to different servers.
+			if sameConfig && !slices.Contains(contexts, entry.Context[0]) {
 				entry.Context = append(entry.Context, contexts...)
 			}
 			w.Entries[i] = entry

@@ -30,10 +30,19 @@ func TriggerImport(entry config.WatchEntry) {
 }
 
 func TriggerImportWithContext(ctx context.Context, entry config.WatchEntry) {
-	// Retrieve config to get client options.
-	cfgPath, err := config.DefaultLocalConfigPath()
-	if err != nil {
-		fmt.Printf("[ERROR] Error while loading config: %s\n", err.Error())
+	// Older watch entries without a saved path use the default configuration.
+	cfgPath := entry.ConfigPath
+	var err error
+	if cfgPath == "" {
+		cfgPath, err = config.DefaultLocalConfigPath()
+		if err != nil {
+			fmt.Printf("[ERROR] Error while loading config: %s\n", err.Error())
+			return
+		}
+	}
+	_, statErr := os.Stat(cfgPath)
+	if statErr != nil && (entry.ConfigPath != "" || !os.IsNotExist(statErr)) {
+		fmt.Printf("[ERROR] Cannot read config %q: %v\n", cfgPath, statErr)
 		return
 	}
 
@@ -45,11 +54,11 @@ func TriggerImportWithContext(ctx context.Context, entry config.WatchEntry) {
 		var mc connectors.MicrocksClient
 
 		// If config path exist, instantiate client with it.
-		if _, err := os.Stat(cfgPath); err == nil {
+		if statErr == nil {
 			globalClientOpts := &connectors.ClientOptions{
 				RequestContext: ctx,
-				ConfigPath: cfgPath,
-				Context:    context,
+				ConfigPath:     cfgPath,
+				Context:        context,
 			}
 
 			mc, err = connectors.NewClient(*globalClientOpts)
