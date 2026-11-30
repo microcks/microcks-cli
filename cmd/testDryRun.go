@@ -128,7 +128,7 @@ func rewriteLocalEndpoint(testEndpoint string) (string, int, bool) {
 	}
 	portStr := u.Port()
 	if portStr == "" {
-		if u.Scheme == "https" {
+		if strings.EqualFold(u.Scheme, "https") {
 			portStr = "443"
 		} else {
 			portStr = "80"

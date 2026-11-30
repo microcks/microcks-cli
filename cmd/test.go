@@ -30,6 +30,21 @@ import (
 
 var (
 	runnerChoices = map[string]bool{"HTTP": true, "SOAP_HTTP": true, "SOAP_UI": true, "POSTMAN": true, "OPEN_API_SCHEMA": true, "ASYNC_API_SCHEMA": true, "GRPC_PROTOBUF": true, "GRAPHQL_SCHEMA": true}
+
+	httpTestEndpointSchemes  = []string{"http", "https"}
+	asyncTestEndpointSchemes = []string{
+		"amqp", "googlepubsub", "ibmmq", "kafka", "mqtt", "nats", "sns", "sqs", "ws",
+	}
+	testEndpointSchemesByRunner = map[string][]string{
+		"HTTP":             httpTestEndpointSchemes,
+		"SOAP_HTTP":        httpTestEndpointSchemes,
+		"SOAP_UI":          httpTestEndpointSchemes,
+		"POSTMAN":          httpTestEndpointSchemes,
+		"OPEN_API_SCHEMA":  httpTestEndpointSchemes,
+		"GRAPHQL_SCHEMA":   httpTestEndpointSchemes,
+		"GRPC_PROTOBUF":    httpTestEndpointSchemes,
+		"ASYNC_API_SCHEMA": asyncTestEndpointSchemes,
+	}
 )
 
 func NewTestCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command {
@@ -66,14 +81,14 @@ func NewTestCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command {
 			if len(testEndpoint) == 0 || strings.HasPrefix(testEndpoint, "-") {
 				return errors.Wrapf(errors.KindUsage, "missing required argument: <testEndpoint> (e.g. 'http://localhost:8080/api')")
 			}
-			if err := validateTestEndpoint(testEndpoint); err != nil {
-				return err
-			}
 			if len(runnerType) == 0 || strings.HasPrefix(runnerType, "-") {
 				return errors.Wrapf(errors.KindUsage, "missing required argument: <runner> (e.g. 'HTTP', 'POSTMAN', 'OPEN_API_SCHEMA')")
 			}
 			if _, validChoice := runnerChoices[runnerType]; !validChoice {
 				return errors.Wrapf(errors.KindUsage, "<runner> should be one of: HTTP, SOAP_HTTP, SOAP_UI, POSTMAN, OPEN_API_SCHEMA, ASYNC_API_SCHEMA, GRPC_PROTOBUF, GRAPHQL_SCHEMA")
+			}
+			if err := validateTestEndpoint(testEndpoint, runnerType); err != nil {
+				return err
 			}
 
 			// Validate presence and values of flags.
@@ -182,10 +197,22 @@ func NewTestCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command {
 	return testCmd
 }
 
-func validateTestEndpoint(testEndpoint string) error {
-	u, err := url.Parse(testEndpoint)
-	if err != nil || u.Host == "" || (strings.ToLower(u.Scheme) != "http" && strings.ToLower(u.Scheme) != "https") {
-		return errors.Wrapf(errors.KindUsage, "invalid test endpoint %q: must be a valid http:// or https:// URL", testEndpoint)
+func validateTestEndpoint(testEndpoint, runnerType string) error {
+	schemes, validRunner := testEndpointSchemesByRunner[runnerType]
+	if !validRunner {
+		return errors.Wrapf(errors.KindUsage, "unsupported runner %q for test endpoint validation", runnerType)
 	}
-	return nil
+
+	u, err := url.Parse(testEndpoint)
+	if err == nil && u.Host != "" {
+		for _, scheme := range schemes {
+			if strings.EqualFold(u.Scheme, scheme) {
+				return nil
+			}
+		}
+	}
+
+	return errors.Wrapf(errors.KindUsage,
+		"invalid test endpoint %q for runner %q: must be a URL with a host and one of these schemes: %s",
+		testEndpoint, runnerType, strings.Join(schemes, ", "))
 }

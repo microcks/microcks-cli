@@ -75,7 +75,12 @@ func TestRewriteLocalEndpoint(t *testing.T) {
 		{"loopback IP with path", "http://127.0.0.1:8080/v1", "http://host.testcontainers.internal:8080/v1", 8080, true},
 		{"localhost no port", "http://localhost", "http://host.testcontainers.internal:80", 80, true},
 		{"https localhost no port", "https://localhost", "https://host.testcontainers.internal:443", 443, true},
+		{"uppercase https localhost no port", "HTTPS://localhost", "https://host.testcontainers.internal:443", 443, true},
+		{"kafka localhost", "kafka://localhost:9092/user-signedup", "kafka://host.testcontainers.internal:9092/user-signedup", 9092, true},
+		{"mqtt loopback IP", "mqtt://127.0.0.1:1883/topic", "mqtt://host.testcontainers.internal:1883/topic", 1883, true},
+		{"ws localhost", "ws://localhost:8081/ws", "ws://host.testcontainers.internal:8081/ws", 8081, true},
 		{"remote host untouched", "https://api.example.com/v2", "https://api.example.com/v2", 0, false},
+		{"remote kafka host untouched", "kafka://broker.example.com:9092/topic", "kafka://broker.example.com:9092/topic", 0, false},
 		{"other IP untouched", "http://192.168.1.10:3000", "http://192.168.1.10:3000", 0, false},
 	}
 	for _, tt := range tests {
