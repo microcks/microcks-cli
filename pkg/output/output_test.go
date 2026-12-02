@@ -105,6 +105,21 @@ func TestYAMLFormatter(t *testing.T) {
 	}
 }
 
+func TestYAMLFormatterKeepsLargeIntegersPlain(t *testing.T) {
+	r := sampleResult()
+	r.TestDate = 1795635868754
+	out, err := (&YAMLFormatter{}).Format(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "testDate: 1795635868754\n") {
+		t.Errorf("expected plain integer testDate, got:\n%s", out)
+	}
+	if !strings.Contains(out, "elapsedTime: 1500\n") {
+		t.Errorf("expected plain integer elapsedTime, got:\n%s", out)
+	}
+}
+
 func TestGitHubActionsFormatter(t *testing.T) {
 	out, err := (&GitHubActionsFormatter{}).Format(sampleResult())
 	if err != nil {
