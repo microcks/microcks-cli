@@ -118,6 +118,9 @@ func TestYAMLFormatterKeepsLargeIntegersPlain(t *testing.T) {
 	if !strings.Contains(out, "elapsedTime: 1500\n") {
 		t.Errorf("expected plain integer elapsedTime, got:\n%s", out)
 	}
+	if strings.Contains(out, `: "0"`) {
+		t.Errorf("expected nested numbers to stay unquoted, got:\n%s", out)
+	}
 }
 
 func TestGitHubActionsFormatter(t *testing.T) {
