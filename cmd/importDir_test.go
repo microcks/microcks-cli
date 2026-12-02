@@ -393,6 +393,16 @@ func TestDetectFileTypeUsesFileContent(t *testing.T) {
 			content:   "apiVersion: mocks.microcks.io/v1alpha1\nkind: APIMetadata\n",
 			isPrimary: false,
 		},
+		{
+			fileName:  "orders-postman.json",
+			content:   `{"info": {"name": "Orders", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"}}`,
+			isPrimary: false,
+		},
+		{
+			fileName:  "service.yaml",
+			content:   "apiVersion: v1\nkind: Service\n",
+			isPrimary: true,
+		},
 	}
 
 	dir := t.TempDir()
