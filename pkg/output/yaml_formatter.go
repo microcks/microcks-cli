@@ -16,6 +16,7 @@
 package output
 
 import (
+	"bytes"
 	"encoding/json"
 
 	"github.com/microcks/microcks-cli/pkg/connectors"
@@ -32,12 +33,42 @@ func (f *YAMLFormatter) Format(r *connectors.TestResult) (string, error) {
 		return "", err
 	}
 	var generic interface{}
-	if err := json.Unmarshal(j, &generic); err != nil {
+	dec := json.NewDecoder(bytes.NewReader(j))
+	dec.UseNumber()
+	if err := dec.Decode(&generic); err != nil {
 		return "", err
 	}
-	b, err := yaml.Marshal(generic)
+	b, err := yaml.Marshal(normalizeNumbers(generic))
 	if err != nil {
 		return "", err
 	}
 	return string(b), nil
+}
+
+// normalizeNumbers converts json.Number values to int64 when possible so that
+// large integers such as millisecond timestamps are not rendered in scientific
+// notation, falling back to float64 for decimal values.
+func normalizeNumbers(v interface{}) interface{} {
+	switch t := v.(type) {
+	case map[string]interface{}:
+		for k, val := range t {
+			t[k] = normalizeNumbers(val)
+		}
+		return t
+	case []interface{}:
+		for i, val := range t {
+			t[i] = normalizeNumbers(val)
+		}
+		return t
+	case json.Number:
+		if i, err := t.Int64(); err == nil {
+			return i
+		}
+		if f, err := t.Float64(); err == nil {
+			return f
+		}
+		return t.String()
+	default:
+		return v
+	}
 }
