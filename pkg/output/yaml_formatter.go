@@ -64,10 +64,8 @@ func normalizeNumbers(v interface{}) interface{} {
 		if i, err := t.Int64(); err == nil {
 			return i
 		}
-		if f, err := t.Float64(); err == nil {
-			return f
-		}
-		return t.String()
+		f, _ := t.Float64()
+		return f
 	default:
 		return v
 	}
