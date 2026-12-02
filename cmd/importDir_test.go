@@ -357,6 +357,58 @@ func TestDetectFileTypeWithLogic(t *testing.T) {
 	}
 }
 
+func TestDetectFileTypeUsesFileContent(t *testing.T) {
+	tests := []struct {
+		fileName  string
+		content   string
+		isPrimary bool
+	}{
+		{
+			fileName:  "payments-examples.yaml",
+			content:   "openapi: 3.0.2\ninfo:\n  title: Payments\n",
+			isPrimary: true,
+		},
+		{
+			fileName:  "user-metadata-api.json",
+			content:   `{"openapi": "3.1.0", "info": {"title": "Users"}}`,
+			isPrimary: true,
+		},
+		{
+			fileName:  "legacy-collection.json",
+			content:   `{"swagger": "2.0", "info": {"title": "Legacy"}}`,
+			isPrimary: true,
+		},
+		{
+			fileName:  "events-collection.yaml",
+			content:   "asyncapi: '2.6.0'\ninfo:\n  title: Events\n",
+			isPrimary: true,
+		},
+		{
+			fileName:  "openapi-examples.yaml",
+			content:   "apiVersion: mocks.microcks.io/v1alpha1\nkind: APIExamples\n",
+			isPrimary: false,
+		},
+		{
+			fileName:  "swagger-metadata.yml",
+			content:   "apiVersion: mocks.microcks.io/v1alpha1\nkind: APIMetadata\n",
+			isPrimary: false,
+		},
+	}
+
+	dir := t.TempDir()
+	for _, tt := range tests {
+		t.Run(tt.fileName, func(t *testing.T) {
+			path := filepath.Join(dir, tt.fileName)
+			require.NoError(t, os.WriteFile(path, []byte(tt.content), 0o600))
+
+			result := detectFileType(path)
+
+			assert.Equal(t, filepath.Ext(tt.fileName), result.Extension)
+			assert.Equal(t, tt.isPrimary, result.IsPrimary)
+		})
+	}
+}
+
 // TestNewImportDirCommand tests command creation
 func TestNewImportDirCommand(t *testing.T) {
 	clientOpts := &connectors.ClientOptions{}
