@@ -24,6 +24,7 @@ import (
 	"github.com/microcks/microcks-cli/pkg/connectors"
 	"github.com/microcks/microcks-cli/pkg/errors"
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
 
 // MicrocksClient interface for dependency injection
@@ -306,6 +307,10 @@ func detectFileType(filePath string) FileType {
 	fileName := strings.ToLower(filepath.Base(filePath))
 	ext := filepath.Ext(filePath)
 
+	if isPrimary, known := detectPrimaryFromContent(filePath); known {
+		return FileType{Extension: ext, IsPrimary: isPrimary}
+	}
+
 	// Default to primary for most files
 	isPrimary := true
 
@@ -322,4 +327,24 @@ func detectFileType(filePath string) FileType {
 		Extension: ext,
 		IsPrimary: isPrimary,
 	}
+}
+
+func detectPrimaryFromContent(filePath string) (isPrimary bool, known bool) {
+	data, err := os.ReadFile(filePath)
+	if err != nil {
+		return false, false
+	}
+	var doc map[string]interface{}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return false, false
+	}
+	for _, key := range []string{"openapi", "swagger", "asyncapi"} {
+		if _, ok := doc[key]; ok {
+			return true, true
+		}
+	}
+	if apiVersion, ok := doc["apiVersion"].(string); ok && strings.HasPrefix(apiVersion, "mocks.microcks.io/") {
+		return false, true
+	}
+	return false, false
 }
