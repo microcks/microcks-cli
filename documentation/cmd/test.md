@@ -36,6 +36,13 @@ microcks test get <test-result-id> --output json
 One of:
 `HTTP`|`SOAP_HTTP`|`SOAP_UI`|`POSTMAN`|`OPEN_API_SCHEMA`|`ASYNC_API_SCHEMA`|`GRPC_PROTOBUF`|`GRAPHQL_SCHEMA`
 
+### Test Endpoint schemes
+`HTTP`, `SOAP_HTTP`, `SOAP_UI`, `POSTMAN`, `OPEN_API_SCHEMA`, `GRAPHQL_SCHEMA`, and
+`GRPC_PROTOBUF` require an `http://` or `https://` URL. `ASYNC_API_SCHEMA` accepts
+`amqp://`, `googlepubsub://`, `ibmmq://`, `kafka://`, `mqtt://`, `nats://`,
+`sns://`, `sqs://`, and `ws://`. Endpoints must include a host; schemes such as
+`file://` and scheme-less values such as `localhost:8080` are rejected.
+
 ### Options
 | Flag                   | Description                                                                         |
 | ---------------------- | ----------------------------------------------------------------------------------- |
