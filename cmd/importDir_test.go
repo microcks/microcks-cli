@@ -364,7 +364,7 @@ func TestDetectFileTypeWithLogic(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.filePath, func(t *testing.T) {
-			result := detectFileType(tt.filePath)
+			result := detectFileType(&MockFileSystem{}, tt.filePath)
 			assert.Equal(t, tt.expected.Extension, result.Extension)
 			assert.Equal(t, tt.expected.IsPrimary, result.IsPrimary)
 		})
@@ -425,7 +425,7 @@ func TestDetectFileTypeUsesFileContent(t *testing.T) {
 			path := filepath.Join(dir, tt.fileName)
 			require.NoError(t, os.WriteFile(path, []byte(tt.content), 0o600))
 
-			result := detectFileType(path)
+			result := detectFileType(&RealFileSystem{}, path)
 
 			assert.Equal(t, filepath.Ext(tt.fileName), result.Extension)
 			assert.Equal(t, tt.isPrimary, result.IsPrimary)

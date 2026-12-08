@@ -56,6 +56,7 @@ type FileSystem interface {
 	Stat(path string) (os.FileInfo, error)
 	Walk(root string, walkFn filepath.WalkFunc) error
 	ReadDir(name string) ([]os.DirEntry, error)
+	ReadFile(path string) ([]byte, error)
 }
 
 type RealFileSystem struct{}
@@ -70,6 +71,10 @@ func (fs *RealFileSystem) Walk(root string, walkFn filepath.WalkFunc) error {
 
 func (fs *RealFileSystem) ReadDir(name string) ([]os.DirEntry, error) {
 	return os.ReadDir(name)
+}
+
+func (fs *RealFileSystem) ReadFile(path string) ([]byte, error) {
+	return os.ReadFile(path)
 }
 
 var supportedExtensions = map[string]bool{
@@ -213,9 +218,11 @@ func ImportDirectory(client MicrocksClient, fs FileSystem, dirPath string, confi
 	}
 
 	// Secondary artifacts can only enrich API definitions that already exist.
+	fileTypes := make(map[string]FileType, len(files))
 	var primary, secondary []string
 	for _, file := range files {
-		if detectFileType(file).IsPrimary {
+		fileTypes[file] = detectFileType(fs, file)
+		if fileTypes[file].IsPrimary {
 			primary = append(primary, file)
 		} else {
 			secondary = append(secondary, file)
@@ -224,7 +231,7 @@ func ImportDirectory(client MicrocksClient, fs FileSystem, dirPath string, confi
 	orderedFiles := append(primary, secondary...)
 
 	for _, file := range orderedFiles {
-		fileType := detectFileType(file)
+		fileType := fileTypes[file]
 
 		msg, err := client.UploadArtifact(file, fileType.IsPrimary)
 		if err != nil {
@@ -303,11 +310,11 @@ func findSpecificationFiles(fs FileSystem, dirPath string, recursive bool, patte
 	return files, err
 }
 
-func detectFileType(filePath string) FileType {
+func detectFileType(fs FileSystem, filePath string) FileType {
 	fileName := strings.ToLower(filepath.Base(filePath))
 	ext := filepath.Ext(filePath)
 
-	if isPrimary, known := detectPrimaryFromContent(filePath); known {
+	if isPrimary, known := detectPrimaryFromContent(fs, filePath); known {
 		return FileType{Extension: ext, IsPrimary: isPrimary}
 	}
 
@@ -329,8 +336,8 @@ func detectFileType(filePath string) FileType {
 	}
 }
 
-func detectPrimaryFromContent(filePath string) (isPrimary bool, known bool) {
-	data, err := os.ReadFile(filePath)
+func detectPrimaryFromContent(fs FileSystem, filePath string) (isPrimary bool, known bool) {
+	data, err := fs.ReadFile(filePath)
 	if err != nil {
 		return false, false
 	}
