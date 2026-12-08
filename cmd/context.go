@@ -50,10 +50,6 @@ microcks context http://localhost:8080 --delete`,
 				return errors.Wrapf(errors.KindUsage, "--output must be one of: text, json")
 			}
 			configPath := globalClientOpts.ConfigPath
-			localCfg, err := config.ReadLocalConfig(configPath)
-			if err != nil {
-				return errors.Wrap(errors.KindEnvironment, err)
-			}
 			if delete {
 				if len(args) == 0 {
 					return errors.Wrapf(errors.KindUsage, "context --delete requires a CONTEXT argument")
@@ -67,7 +63,7 @@ microcks context http://localhost:8080 --delete`,
 						Action: "deleted",
 					}))
 				}
-				_, err = fmt.Printf("Context '%s' deleted\n", args[0])
+				_, err := fmt.Printf("Context '%s' deleted\n", args[0])
 				return errors.Wrap(errors.KindEnvironment, err)
 			}
 
@@ -85,6 +81,10 @@ microcks context http://localhost:8080 --delete`,
 				return printMicrocksContexts(contexts)
 			}
 
+			localCfg, err := config.ReadLocalConfigRaw(configPath)
+			if err != nil {
+				return errors.Wrap(errors.KindEnvironment, err)
+			}
 			ctxName := args[0]
 			if localCfg == nil {
 				return errors.Wrapf(errors.KindUsage, "no contexts defined in %s", configPath)
@@ -110,7 +110,7 @@ microcks context http://localhost:8080 --delete`,
 }
 
 func deleteContext(context, configPath string) error {
-	localCfg, err := config.ReadLocalConfig(configPath)
+	localCfg, err := config.ReadLocalConfigRaw(configPath)
 	if err != nil {
 		return errors.Wrap(errors.KindEnvironment, err)
 	}
@@ -124,6 +124,19 @@ func deleteContext(context, configPath string) error {
 		return errors.Wrapf(errors.KindNotFound, "context %q does not exist", context)
 	}
 	targetContext := localCfg.Contexts[contextIndex]
+	if _, err := localCfg.ResolveContext(context); err == nil && targetContext.Instance != "" {
+		if instance, err := localCfg.GetInstance(targetContext.Instance); err == nil &&
+			instance.ContainerID != "" && instance.Status == "Running" {
+			return errors.Wrapf(errors.KindUsage,
+				"context %q is backed by running local instance %q; run 'microcks stop' before deleting it",
+				context, instance.Name)
+		}
+	}
+	currentContextValid := localCfg.CurrentContext == ""
+	if !currentContextValid {
+		_, err := localCfg.ResolveContext(localCfg.CurrentContext)
+		currentContextValid = err == nil
+	}
 	serverName, ok := localCfg.RemoveContext(context)
 	if !ok {
 		return errors.Wrapf(errors.KindAPI, "context %q disappeared while deleting it", context)
@@ -142,19 +155,23 @@ func deleteContext(context, configPath string) error {
 		})
 		if !serverStillReferenced {
 			localCfg.RemoveServer(serverName)
+			localCfg.RemoveAuth(serverName)
 		}
 	}
 
-	if localCfg.IsEmpty() && len(localCfg.Contexts) == 0 {
+	if localCfg.CurrentContext == context {
+		localCfg.CurrentContext = ""
+	}
+
+	if localCfg.IsEmpty() {
 		if err := localCfg.DeleteLocalConfig(configPath); err != nil {
 			return errors.Wrap(errors.KindEnvironment, err)
 		}
 	} else {
-		if localCfg.CurrentContext == context {
-			localCfg.CurrentContext = ""
-		}
-		if err := config.ValidateLocalConfig(*localCfg); err != nil {
-			return errors.Wrap(errors.KindEnvironment, err)
+		if currentContextValid {
+			if err := config.ValidateLocalConfig(*localCfg); err != nil {
+				return errors.Wrap(errors.KindEnvironment, err)
+			}
 		}
 		if err := config.WriteLocalConfig(*localCfg, configPath); err != nil {
 			return errors.Wrap(errors.KindEnvironment, err)
@@ -176,7 +193,7 @@ type contextMutationResult struct {
 }
 
 func listMicrocksContexts(configPath string) ([]contextSummary, error) {
-	localCfg, err := config.ReadLocalConfig(configPath)
+	localCfg, err := config.ReadLocalConfigRaw(configPath)
 	if err != nil {
 		return nil, errors.Wrap(errors.KindEnvironment, err)
 	}

@@ -19,12 +19,22 @@ package cmd
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/microcks/microcks-cli/pkg/config"
+	clierrors "github.com/microcks/microcks-cli/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func writeLocalConfigForTest(t *testing.T, contents string) string {
+	t.Helper()
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(configPath, []byte(contents), 0o600))
+	return configPath
+}
 
 func TestContextListOutputsJSON(t *testing.T) {
 	configPath := t.TempDir() + "/config.yaml"
@@ -233,4 +243,191 @@ users: []`
 	// Config should be deleted as it becomes empty
 	_, err = os.Stat(configPath)
 	assert.True(t, os.IsNotExist(err))
+}
+
+const currentBrokenContextConfig = `current-context: broken-ctx
+contexts:
+- name: prod
+  server: https://microcks-prod.example.com
+  user: prod-user
+  instance: ""
+- name: broken-ctx
+  server: https://missing-server.example.com
+  user: missing-user
+  instance: ""
+servers:
+- name: ""
+  server: https://microcks-prod.example.com
+  insecureTLS: true
+  keycloakEnable: false
+users:
+- name: prod-user
+  auth-token: valid-token
+  refresh-token: valid-refresh`
+
+func TestCurrentBrokenContextListAndDeleteViaCLI(t *testing.T) {
+	t.Run("list works when current-context is orphaned", func(t *testing.T) {
+		configPath := writeLocalConfigForTest(t, currentBrokenContextConfig)
+
+		out, err := executeCLIForTest(t, "context", "--output", "json", "--config", configPath)
+		require.NoError(t, err)
+
+		var contexts []contextSummary
+		require.NoError(t, json.Unmarshal([]byte(out), &contexts))
+		require.Len(t, contexts, 2)
+		assert.Equal(t, "prod", contexts[0].Name)
+		assert.False(t, contexts[0].Current)
+		assert.Equal(t, "broken-ctx", contexts[1].Name)
+		assert.Equal(t, "https://missing-server.example.com", contexts[1].Server)
+		assert.True(t, contexts[1].Current)
+
+		textOut, err := executeCLIForTest(t, "context", "--config", configPath)
+		require.NoError(t, err)
+		assert.Contains(t, textOut, "prod")
+		assert.Regexp(t, `(?m)^\*\s+broken-ctx\s+https://missing-server\.example\.com$`, textOut)
+	})
+
+	t.Run("delete removes orphaned current-context", func(t *testing.T) {
+		configPath := writeLocalConfigForTest(t, currentBrokenContextConfig)
+
+		out, err := executeCLIForTest(t, "context", "broken-ctx", "--delete", "--config", configPath)
+		require.NoError(t, err)
+		assert.Contains(t, out, "Context 'broken-ctx' deleted")
+
+		reloaded, err := config.ReadLocalConfig(configPath)
+		require.NoError(t, err)
+		require.NotNil(t, reloaded)
+		assert.Empty(t, reloaded.CurrentContext)
+		require.Len(t, reloaded.Contexts, 1)
+		assert.Equal(t, "prod", reloaded.Contexts[0].Name)
+	})
+
+	t.Run("switch away from orphaned current-context to valid context", func(t *testing.T) {
+		configPath := writeLocalConfigForTest(t, currentBrokenContextConfig)
+
+		out, err := executeCLIForTest(t, "context", "prod", "--config", configPath)
+		require.NoError(t, err)
+		assert.Contains(t, out, "Switched to context 'prod'")
+
+		reloaded, err := config.ReadLocalConfig(configPath)
+		require.NoError(t, err)
+		require.NotNil(t, reloaded)
+		assert.Equal(t, "prod", reloaded.CurrentContext)
+	})
+
+	t.Run("delete another broken context when current-context is also broken", func(t *testing.T) {
+		twoBrokenConfig := `current-context: broken-1
+contexts:
+- name: broken-1
+  server: https://missing-1.example.com
+  user: missing-1
+  instance: ""
+- name: broken-2
+  server: https://missing-2.example.com
+  user: missing-2
+  instance: ""`
+		configPath := writeLocalConfigForTest(t, twoBrokenConfig)
+
+		out, err := executeCLIForTest(t, "context", "broken-2", "--delete", "--config", configPath)
+		require.NoError(t, err)
+		assert.Contains(t, out, "Context 'broken-2' deleted")
+
+		reloaded, err := config.ReadLocalConfigRaw(configPath)
+		require.NoError(t, err)
+		require.NotNil(t, reloaded)
+		require.Len(t, reloaded.Contexts, 1)
+		assert.Equal(t, "broken-1", reloaded.Contexts[0].Name)
+	})
+}
+
+const localInstanceConfig = `current-context: http://localhost:8585
+contexts:
+- name: http://localhost:8585
+  server: http://localhost:8585
+  user: http://localhost:8585
+  instance: demo
+servers:
+- server: http://localhost:8585
+  insecureTLS: true
+  keycloakEnable: false
+users:
+- name: http://localhost:8585
+  auth-token: ""
+  refresh-token: ""
+instances:
+- name: demo
+  image: quay.io/microcks/microcks-uber:latest-native
+  status: Running
+  port: "8585"
+  containerID: abc123
+  autoRemove: false
+  driver: docker
+auths:
+- server: http://localhost:8585
+  clientid: ""
+  clientsecret: ""`
+
+func TestDeleteContextPreservesRunningLocalInstanceRecords(t *testing.T) {
+	t.Run("rejects deleting context backed by running local instance", func(t *testing.T) {
+		configPath := writeLocalConfigForTest(t, localInstanceConfig)
+
+		_, err := executeCLIForTest(t, "context", "http://localhost:8585", "--delete", "--config", configPath)
+		require.EqualError(t, err, `context "http://localhost:8585" is backed by running local instance "demo"; run 'microcks stop' before deleting it`)
+		assert.Equal(t, clierrors.KindUsage, clierrors.KindOf(err))
+
+		localCfg, err := config.ReadLocalConfig(configPath)
+		require.NoError(t, err)
+		require.NotNil(t, localCfg)
+		resolved, err := localCfg.ResolveContext("")
+		require.NoError(t, err)
+		assert.Equal(t, "abc123", resolved.Instance.ContainerID)
+		assert.Equal(t, "Running", resolved.Instance.Status)
+		assert.Equal(t, "docker", resolved.Instance.Driver)
+	})
+
+	t.Run("preserves running local instance records when deleting another orphaned context", func(t *testing.T) {
+		mixedConfig := strings.Replace(localInstanceConfig, "contexts:\n", `contexts:
+- name: broken-ctx
+  server: https://missing-server.example.com
+  user: missing-user
+  instance: ""
+`, 1)
+		mixedConfig = strings.Replace(mixedConfig, "current-context: http://localhost:8585", "current-context: broken-ctx", 1)
+		configPath := writeLocalConfigForTest(t, mixedConfig)
+
+		out, err := executeCLIForTest(t, "context", "broken-ctx", "--delete", "--config", configPath)
+		require.NoError(t, err)
+		assert.Contains(t, out, "Context 'broken-ctx' deleted")
+
+		localCfg, err := config.ReadLocalConfig(configPath)
+		require.NoError(t, err)
+		require.NotNil(t, localCfg)
+		assert.Empty(t, localCfg.CurrentContext)
+		require.Len(t, localCfg.Contexts, 1)
+		resolved, err := localCfg.ResolveContext("http://localhost:8585")
+		require.NoError(t, err)
+		assert.Equal(t, "abc123", resolved.Instance.ContainerID)
+		assert.Equal(t, "Running", resolved.Instance.Status)
+	})
+
+	t.Run("preserves instance container ID when deleting context of stopped local instance", func(t *testing.T) {
+		stoppedConfig := strings.Replace(localInstanceConfig, "status: Running", "status: Exited", 1)
+		configPath := writeLocalConfigForTest(t, stoppedConfig)
+
+		err := deleteContext("http://localhost:8585", configPath)
+		require.NoError(t, err)
+
+		_, err = os.Stat(configPath)
+		require.NoError(t, err, "config must be retained while a local instance still exists")
+
+		localCfg, err := config.ReadLocalConfig(configPath)
+		require.NoError(t, err)
+		require.NotNil(t, localCfg)
+		assert.Empty(t, localCfg.Contexts)
+		assert.Empty(t, localCfg.Servers)
+		assert.Empty(t, localCfg.Users)
+		assert.Empty(t, localCfg.Auths)
+		require.Len(t, localCfg.Instances, 1)
+		assert.Equal(t, "abc123", localCfg.Instances[0].ContainerID)
+	})
 }
