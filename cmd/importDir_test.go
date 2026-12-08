@@ -46,8 +46,22 @@ func (m *MockMicrocksClient) UploadArtifact(file string, main bool) (string, err
 
 type MockFileSystem struct {
 	Files      map[string]bool // path -> isDir
+	Contents   map[string]string
 	StatErrors map[string]error
 	WalkErrors map[string]error
+	Reads      map[string]int
+}
+
+func (m *MockFileSystem) ReadFile(path string) ([]byte, error) {
+	if m.Reads == nil {
+		m.Reads = map[string]int{}
+	}
+	m.Reads[path]++
+	content, exists := m.Contents[path]
+	if !exists {
+		return nil, os.ErrNotExist
+	}
+	return []byte(content), nil
 }
 
 func (m *MockFileSystem) Stat(path string) (os.FileInfo, error) {
