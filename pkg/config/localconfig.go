@@ -88,29 +88,40 @@ type WatchEntry struct {
 	MainArtifact bool     `yaml:"mainartifact"`
 }
 
-// ReadLocalConfig loads up the local configuration file. Returns nil if config does not exist
-func ReadLocalConfig(path string) (*LocalConfig, error) {
-	var err error
+// ReadLocalConfigRaw loads up the local configuration file without validating current-context.
+// Returns nil if config does not exist.
+func ReadLocalConfigRaw(path string) (*LocalConfig, error) {
 	var config LocalConfig
 
 	// check file permission only when microcks config exists
 	if fi, err := os.Stat(path); err == nil {
-		err = getFilePermission(fi)
-		if err != nil {
+		if err = getFilePermission(fi); err != nil {
 			return nil, err
 		}
 	}
 
-	err = configUtil.UnmarshalLocalFile(path, &config)
+	err := configUtil.UnmarshalLocalFile(path, &config)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
-
-	err = ValidateLocalConfig(config)
 	if err != nil {
 		return nil, err
 	}
+
 	return &config, nil
+}
+
+// ReadLocalConfig loads up the local configuration file. Returns nil if config does not exist
+func ReadLocalConfig(path string) (*LocalConfig, error) {
+	config, err := ReadLocalConfigRaw(path)
+	if err != nil || config == nil {
+		return config, err
+	}
+
+	if err = ValidateLocalConfig(*config); err != nil {
+		return nil, err
+	}
+	return config, nil
 }
 
 // DefaultConfigDir returns the local configuration path for settings such as cached authentication tokens.
@@ -352,7 +363,12 @@ func (l *LocalConfig) RemoveInstance(instanceID string) bool {
 }
 
 func (l *LocalConfig) IsEmpty() bool {
-	return len(l.Servers) == 0
+	return l.CurrentContext == "" &&
+		len(l.Contexts) == 0 &&
+		len(l.Servers) == 0 &&
+		len(l.Users) == 0 &&
+		len(l.Instances) == 0 &&
+		len(l.Auths) == 0
 }
 
 func (l *LocalConfig) GetAuth(server string) (*Auth, error) {
