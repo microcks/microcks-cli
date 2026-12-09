@@ -16,6 +16,9 @@ microcks test hello-api:1.0.0 http://localhost:8080/api HTTP
 # Run a POSTMAN test on petstore API version 2.0.0, wait up to 10 seconds for completion
 microcks test petstore:2.0.0 https://api.example.com POSTMAN --waitFor 10sec
 
+# Run tests for specific operations only (comma-separated list or JSON array)
+microcks test hello-api:1.0.0 http://localhost:8080/api OPEN_API_SCHEMA --filteredOperations "GET /hello,POST /hello"
+
 # Run a POSTMAN test on the local Beer Catalog API version 0.9.0 without logining to microcks
 microcks test Beer Catalog API:0.9 http://localhost:9090/api/ POSTMAN \
         --microcksURL <microcks-url> \
@@ -42,7 +45,7 @@ One of:
 | `-h, --help`           | help for test                                                                       |
 | `--waitFor`            | Time to wait for test result. Format: `5sec`, `2000milli`, `1min` (default: `5sec`) |
 | `--secretName`         | Secret name for accessing secured test endpoint                                     |
-| `--filteredOperations` | Comma-separated list of operations to test                                          |
+| `--filteredOperations` | Comma-separated list of operations to test (or JSON array if an operation name contains commas) |
 | `--operationsHeaders`  | Custom headers for operations as JSON string                                        |
 | `--oAuth2Context`      | OAuth2 client context as JSON string                                                |
 | `--output`             | Output format: `text` (default), `json`, `yaml`, or `github-actions`                |

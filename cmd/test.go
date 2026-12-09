@@ -85,6 +85,10 @@ func NewTestCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command {
 				return errors.Wrapf(errors.KindUsage, "--output must be one of: text, json, yaml, github-actions")
 			}
 
+			if _, err := connectors.ParseFilteredOperations(filteredOperations); err != nil {
+				return err
+			}
+
 			// Compute time to wait in milliseconds.
 			var waitForMilliseconds int64
 			if strings.HasSuffix(waitFor, "milli") {
@@ -165,7 +169,7 @@ func NewTestCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command {
 
 	testCmd.Flags().StringVar(&waitFor, "waitFor", "5sec", "Time to wait for test to finish")
 	testCmd.Flags().StringVar(&secretName, "secretName", "", "Secret to use for connecting test endpoint")
-	testCmd.Flags().StringVar(&filteredOperations, "filteredOperations", "", "List of operations to launch a test for")
+	testCmd.Flags().StringVar(&filteredOperations, "filteredOperations", "", "Comma-separated list of operations (or JSON array) to launch a test for")
 	testCmd.Flags().StringVar(&operationsHeaders, "operationsHeaders", "", "Override of operations headers as JSON string")
 	testCmd.Flags().StringVar(&oAuth2Context, "oAuth2Context", "", "Spec of an OAuth2 client context as JSON string")
 	testCmd.Flags().BoolVar(&dryRun, "dry-run", false, "Run the test against an ephemeral local Microcks container instead of a server")

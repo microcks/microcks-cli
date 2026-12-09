@@ -25,6 +25,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -250,6 +251,170 @@ func TestCreateTestResultRejectsInvalidFilteredOperations(t *testing.T) {
 	}
 	if got := microckserrors.KindOf(err); got != microckserrors.KindUsage {
 		t.Fatalf("KindOf = %v, want %v", got, microckserrors.KindUsage)
+	}
+}
+
+func TestParseFilteredOperationsRejectsInvalidInputs(t *testing.T) {
+	client, err := NewMicrocksClient("http://localhost:8585")
+	if err != nil {
+		t.Fatalf("NewMicrocksClient returned error: %v", err)
+	}
+
+	tests := []struct {
+		name  string
+		input string
+	}{
+		{name: "whitespace only", input: "   "},
+		{name: "comma only", input: ","},
+		{name: "leading comma", input: ",GET /pastries"},
+		{name: "trailing comma", input: "GET /pastries,"},
+		{name: "empty middle entry", input: "GET /pastries,,POST /pastries"},
+		{name: "whitespace middle entry", input: "GET /pastries, ,POST /pastries"},
+		{name: "malformed json object", input: "{"},
+		{name: "json object", input: `{"operation":"GET /pastries"}`},
+		{name: "unclosed json array", input: `["GET /pastries"`},
+		{name: "non-string json array", input: `[1, 2]`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ParseFilteredOperations(tt.input)
+			if err == nil {
+				t.Fatalf("ParseFilteredOperations(%q) returned nil error", tt.input)
+			}
+			if got := microckserrors.KindOf(err); got != microckserrors.KindUsage {
+				t.Fatalf("ParseFilteredOperations(%q) KindOf = %v, want %v", tt.input, got, microckserrors.KindUsage)
+			}
+
+			_, err = client.CreateTestResult("service:1.0", "http://example.test", "OPEN_API_SCHEMA", "", 1000, tt.input, "", "")
+			if err == nil {
+				t.Fatalf("CreateTestResult(%q) returned nil error", tt.input)
+			}
+			if got := microckserrors.KindOf(err); got != microckserrors.KindUsage {
+				t.Fatalf("CreateTestResult(%q) KindOf = %v, want %v", tt.input, got, microckserrors.KindUsage)
+			}
+		})
+	}
+}
+
+func TestCreateTestResultSerializesFilteredOperationsAsJSONArray(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    string
+		wantOps  []string
+		wantRaw  string
+		wantOmit bool
+	}{
+		{
+			name:    "single operation",
+			input:   "GET /pastries",
+			wantOps: []string{"GET /pastries"},
+		},
+		{
+			name:    "comma-separated without whitespace",
+			input:   "GET /pastries,POST /pastries",
+			wantOps: []string{"GET /pastries", "POST /pastries"},
+		},
+		{
+			name:    "comma-separated with whitespace",
+			input:   " GET /pastries , POST /pastries ",
+			wantOps: []string{"GET /pastries", "POST /pastries"},
+		},
+		{
+			name:    "existing json array",
+			input:   `["GET /pastries","POST /pastries"]`,
+			wantOps: []string{"GET /pastries", "POST /pastries"},
+		},
+		{
+			name:    "json array preserving exact strings",
+			input:   `[" GET /pastries ", "POST /items "]`,
+			wantOps: []string{" GET /pastries ", "POST /items "},
+		},
+		{
+			name:    "json array preserving comma in operation path",
+			input:   `["GET /items/{a,b}", "POST /items"]`,
+			wantOps: []string{"GET /items/{a,b}", "POST /items"},
+		},
+		{
+			name:    "empty json array forwarded as-is",
+			input:   `[]`,
+			wantRaw: `[]`,
+		},
+		{
+			name:    "top-level json null forwarded as-is",
+			input:   `null`,
+			wantRaw: `null`,
+		},
+		{
+			name:     "omitted when empty",
+			input:    "",
+			wantOmit: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var capturedBody []byte
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/tests" {
+					t.Fatalf("unexpected path: %s", r.URL.Path)
+				}
+				var err error
+				capturedBody, err = io.ReadAll(r.Body)
+				if err != nil {
+					t.Fatalf("failed to read request body: %v", err)
+				}
+				w.WriteHeader(http.StatusCreated)
+				if _, err := w.Write([]byte(`{"id":"test-1"}`)); err != nil {
+					t.Fatalf("failed to write response: %v", err)
+				}
+			}))
+			defer server.Close()
+
+			client, err := NewMicrocksClient(server.URL)
+			if err != nil {
+				t.Fatalf("NewMicrocksClient returned error: %v", err)
+			}
+
+			testID, err := client.CreateTestResult("service:1.0", "http://example.test", "OPEN_API_SCHEMA", "", 1000, tt.input, "", "")
+			if err != nil {
+				t.Fatalf("CreateTestResult returned error: %v", err)
+			}
+			if testID != "test-1" {
+				t.Fatalf("testID = %q, want %q", testID, "test-1")
+			}
+
+			var payload map[string]json.RawMessage
+			if err := json.Unmarshal(capturedBody, &payload); err != nil {
+				t.Fatalf("failed to unmarshal request body: %v", err)
+			}
+
+			rawOps, exists := payload["filteredOperations"]
+			if tt.wantOmit {
+				if exists {
+					t.Fatalf("expected filteredOperations to be omitted, got %s", string(rawOps))
+				}
+				return
+			}
+			if !exists {
+				t.Fatalf("expected filteredOperations in payload %s", string(capturedBody))
+			}
+
+			if tt.wantRaw != "" {
+				if string(rawOps) != tt.wantRaw {
+					t.Fatalf("filteredOperations = %s, want %s", string(rawOps), tt.wantRaw)
+				}
+				return
+			}
+
+			var gotOps []string
+			if err := json.Unmarshal(rawOps, &gotOps); err != nil {
+				t.Fatalf("filteredOperations %s is not a JSON string array: %v", string(rawOps), err)
+			}
+			if !slices.Equal(gotOps, tt.wantOps) {
+				t.Fatalf("filteredOperations = %v, want %v", gotOps, tt.wantOps)
+			}
+		})
 	}
 }
 
