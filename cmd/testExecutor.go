@@ -120,7 +120,7 @@ func renderTestResult(mc connectors.MicrocksClient, testResultID, format, artifa
 	}
 	full, err := mc.GetFullTestResult(testResultID)
 	if err != nil {
-		return fmt.Errorf("Got error when retrieving full test result: %s", err)
+		return fmt.Errorf("got error when retrieving full test result: %s", err)
 	}
 	formatter, err := output.NewFormatter(output.OutputFormat(format), output.WithArtifactPath(artifactPath))
 	if err != nil {
@@ -128,7 +128,7 @@ func renderTestResult(mc connectors.MicrocksClient, testResultID, format, artifa
 	}
 	rendered, err := formatter.Format(full)
 	if err != nil {
-		return fmt.Errorf("Got error when formatting test result: %s", err)
+		return fmt.Errorf("got error when formatting test result: %s", err)
 	}
 	if rendered != "" {
 		fmt.Println(rendered)
