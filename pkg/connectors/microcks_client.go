@@ -549,10 +549,11 @@ func (c *microcksClient) CreateTestResult(serviceID string, testEndpoint string,
 	}
 
 	if len(filteredOperations) > 0 {
-		if err := ensureValidOperationsList(filteredOperations); err != nil {
+		rawOps, err := ParseFilteredOperations(filteredOperations)
+		if err != nil {
 			return "", err
 		}
-		testReq.FilteredOperations = json.RawMessage(filteredOperations)
+		testReq.FilteredOperations = rawOps
 	}
 	if len(operationsHeaders) > 0 {
 		if err := ensureValidOperationsHeaders(operationsHeaders); err != nil {
@@ -777,14 +778,42 @@ func (c *microcksClient) DownloadArtifact(artifactURL string, mainArtifact bool,
 	return string(respBody), nil
 }
 
-func ensureValidOperationsList(filteredOperations string) error {
-	// Unmarshal using a generic interface
-	var list = []string{}
-	err := json.Unmarshal([]byte(filteredOperations), &list)
-	if err != nil {
-		return errors.Wrap(errors.KindUsage, fmt.Errorf("parsing filteredOperations JSON: %w", err))
+// ParseFilteredOperations validates --filteredOperations and normalizes
+// comma-separated operations into a JSON array of operation names, while
+// preserving existing JSON input behavior unchanged.
+func ParseFilteredOperations(filteredOperations string) (json.RawMessage, error) {
+	if filteredOperations == "" {
+		return nil, nil
 	}
-	return nil
+
+	trimmed := strings.TrimSpace(filteredOperations)
+	if trimmed == "" {
+		return nil, errors.Wrapf(errors.KindUsage, "filteredOperations must not be empty")
+	}
+
+	if strings.HasPrefix(trimmed, "[") || strings.HasPrefix(trimmed, "{") || trimmed == "null" {
+		var list = []string{}
+		if err := json.Unmarshal([]byte(filteredOperations), &list); err != nil {
+			return nil, errors.Wrap(errors.KindUsage, fmt.Errorf("parsing filteredOperations JSON: %w", err))
+		}
+		return json.RawMessage(filteredOperations), nil
+	}
+
+	parts := strings.Split(trimmed, ",")
+	list := make([]string, 0, len(parts))
+	for _, op := range parts {
+		entry := strings.TrimSpace(op)
+		if entry == "" {
+			return nil, errors.Wrapf(errors.KindUsage, "filteredOperations entries must not be empty")
+		}
+		list = append(list, entry)
+	}
+
+	raw, err := json.Marshal(list)
+	if err != nil {
+		return nil, errors.Wrap(errors.KindGeneric, fmt.Errorf("marshaling filteredOperations JSON: %w", err))
+	}
+	return json.RawMessage(raw), nil
 }
 
 func ensureValidOperationsHeaders(operationsHeaders string) error {

@@ -90,3 +90,46 @@ func TestValidateTestEndpoint(t *testing.T) {
 		})
 	}
 }
+
+func TestTestCommandValidatesFilteredOperationsEarly(t *testing.T) {
+	tests := []struct {
+		name               string
+		filteredOperations string
+	}{
+		{name: "empty entry in comma list", filteredOperations: "GET /pastries,,POST /pastries"},
+		{name: "whitespace only", filteredOperations: "   "},
+		{name: "malformed json", filteredOperations: "{"},
+		{name: "non-string json array", filteredOperations: "[1,2]"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := executeCLIForTest(
+				t,
+				"test",
+				"MyAPI:1.0",
+				"http://localhost:8080",
+				"OPEN_API_SCHEMA",
+				"--filteredOperations", tt.filteredOperations,
+			)
+			require.Error(t, err)
+			assert.Equal(t, errors.KindUsage, errors.KindOf(err))
+			assert.Equal(t, 2, ExitCodeFor(err))
+			assert.Contains(t, err.Error(), "filteredOperations")
+		})
+	}
+
+	// Valid comma-separated operations pass CLI validation and reach downstream checks.
+	_, err := executeCLIForTest(
+		t,
+		"test",
+		"MyAPI:1.0",
+		"http://localhost:8080",
+		"OPEN_API_SCHEMA",
+		"--filteredOperations", "GET /pastries, POST /pastries",
+		"--dry-run",
+		"--artifact", "does-not-exist.yaml",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cannot read --artifact file")
+}
