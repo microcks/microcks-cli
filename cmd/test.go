@@ -46,6 +46,7 @@ func NewTestCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command {
 		watch              bool
 		driver             string
 		outputFormat       string
+		outputFile         string
 	)
 	var testCmd = &cobra.Command{
 
@@ -82,7 +83,7 @@ func NewTestCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command {
 			}
 
 			if !output.IsValid(outputFormat) {
-				return errors.Wrapf(errors.KindUsage, "--output must be one of: text, json, yaml, github-actions")
+				return errors.Wrapf(errors.KindUsage, "--output must be one of: text, json, yaml, github-actions, junit")
 			}
 
 			if _, err := connectors.ParseFilteredOperations(filteredOperations); err != nil {
@@ -121,6 +122,7 @@ func NewTestCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command {
 				operationsHeaders:  operationsHeaders,
 				oAuth2Context:      oAuth2Context,
 				outputFormat:       outputFormat,
+				outputFile:         outputFile,
 				artifactPath:       artifact,
 			}
 
@@ -178,7 +180,8 @@ func NewTestCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command {
 	testCmd.Flags().DurationVar(&readyTimeout, "ready-timeout", 90*time.Second, "How long to wait for the ephemeral container to be ready (--dry-run only)")
 	testCmd.Flags().BoolVar(&watch, "watch", false, "Watch the artifact file and re-run the test on change (--dry-run only)")
 	testCmd.Flags().StringVar(&driver, "driver", "", "Container runtime for --dry-run: 'docker' or 'podman' (default: auto-detect)")
-	testCmd.Flags().StringVar(&outputFormat, "output", "text", "Output format: text, json, yaml, or github-actions")
+	testCmd.Flags().StringVar(&outputFormat, "output", "text", "Output format: text, json, yaml, github-actions, or junit")
+	testCmd.Flags().StringVar(&outputFile, "output-file", "", "Write the test result to a file")
 
 	testCmd.AddCommand(newTestListCommand(globalClientOpts))
 	testCmd.AddCommand(newTestGetCommand(globalClientOpts))
