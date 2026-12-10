@@ -75,7 +75,10 @@ func NewKeycloakClientWithContext(ctx context.Context, realmURL string, username
 	kc.Password = password
 
 	if config.InsecureTLS || len(config.CaCertPaths) > 0 {
-		tlsConfig := config.CreateTLSConfig()
+		tlsConfig, err := config.CreateTLSConfig()
+		if err != nil {
+			return nil, errors.Wrap(errors.KindUsage, err)
+		}
 		tr := &http.Transport{
 			TLSClientConfig: tlsConfig,
 		}
