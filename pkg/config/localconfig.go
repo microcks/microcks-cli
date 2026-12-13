@@ -17,7 +17,9 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -88,26 +90,41 @@ type WatchEntry struct {
 	MainArtifact bool     `yaml:"mainartifact"`
 }
 
+// readConfigFile loads and unmarshals a YAML/JSON config file after validating its permissions.
+// It returns (false, nil) when the file does not exist.
+func readConfigFile(path string, target any) (bool, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+
+	if err := getFilePermission(fi); err != nil {
+		return false, err
+	}
+
+	if err := configUtil.UnmarshalLocalFile(path, target); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+
+	return true, nil
+}
+
 // ReadLocalConfig loads up the local configuration file. Returns nil if config does not exist
 func ReadLocalConfig(path string) (*LocalConfig, error) {
-	var err error
 	var config LocalConfig
 
-	// check file permission only when microcks config exists
-	if fi, err := os.Stat(path); err == nil {
-		err = getFilePermission(fi)
-		if err != nil {
-			return nil, err
-		}
+	ok, err := readConfigFile(path, &config)
+	if err != nil || !ok {
+		return nil, err
 	}
 
-	err = configUtil.UnmarshalLocalFile(path, &config)
-	if os.IsNotExist(err) {
-		return nil, nil
-	}
-
-	err = ValidateLocalConfig(config)
-	if err != nil {
+	if err := ValidateLocalConfig(config); err != nil {
 		return nil, err
 	}
 	return &config, nil
@@ -424,20 +441,11 @@ func (w *WatchConfig) UpsertEntry(entry WatchEntry) error {
 
 // ReadLocalWatchConfig loads up the local watch configuration file. Returns nil if config does not exist
 func ReadLocalWatchConfig(path string) (*WatchConfig, error) {
-	var err error
 	var config WatchConfig
 
-	// check file permission only when microcks config exists
-	if fi, err := os.Stat(path); err == nil {
-		err = getFilePermission(fi)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	err = configUtil.UnmarshalLocalFile(path, &config)
-	if os.IsNotExist(err) {
-		return nil, nil
+	ok, err := readConfigFile(path, &config)
+	if err != nil || !ok {
+		return nil, err
 	}
 
 	return &config, nil
