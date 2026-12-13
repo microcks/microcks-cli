@@ -27,6 +27,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -772,5 +774,159 @@ func TestRefreshAuthToken_PersistsTokensAgainstContextUser(t *testing.T) {
 		if u.Name == contextName {
 			t.Errorf("unexpected orphan user %q created in config", contextName)
 		}
+	}
+}
+
+func TestRefreshAuthToken_Concurrent(t *testing.T) {
+	expiredToken := createExpiredJWT(t, time.Now().Add(-1*time.Hour))
+	validRefreshedToken := createExpiredJWT(t, time.Now().Add(1*time.Hour))
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "config.yaml")
+
+	const (
+		contextName       = "dev-context"
+		userName          = "http://localhost:8080"
+		oldRefreshToken   = "old-refresh-token"
+		newRefreshToken   = "new-refresh-token"
+		concurrentClients = 8
+	)
+
+	var tokenHits atomic.Int32
+	var mockServer *httptest.Server
+	mockServer = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/keycloak/config":
+			if err := json.NewEncoder(w).Encode(map[string]any{
+				"enabled":         true,
+				"auth-server-url": mockServer.URL,
+				"realm":           "microcks",
+			}); err != nil {
+				t.Fatalf("failed to encode keycloak config: %v", err)
+			}
+		case "/realms/microcks/.well-known/openid-configuration":
+			if err := json.NewEncoder(w).Encode(map[string]string{
+				"authorization_endpoint": mockServer.URL + "/realms/microcks/protocol/openid-connect/auth",
+				"token_endpoint":         mockServer.URL + "/realms/microcks/protocol/openid-connect/token",
+			}); err != nil {
+				t.Fatalf("failed to encode openid config: %v", err)
+			}
+		case "/realms/microcks/protocol/openid-connect/token":
+			if err := r.ParseForm(); err != nil {
+				t.Fatalf("failed to parse form: %v", err)
+			}
+			hit := tokenHits.Add(1)
+			// Simulate Keycloak refresh-token rotation: only the first redemption of oldRefreshToken succeeds.
+			if hit > 1 || r.FormValue("refresh_token") != oldRefreshToken {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{
+					"error":             "invalid_grant",
+					"error_description": "Token is not active",
+				})
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+			if err := json.NewEncoder(w).Encode(map[string]string{
+				"access_token":  validRefreshedToken,
+				"refresh_token": newRefreshToken,
+				"token_type":    "Bearer",
+			}); err != nil {
+				t.Fatalf("failed to encode token response: %v", err)
+			}
+		default:
+			t.Fatalf("unexpected request to: %s", r.URL.Path)
+		}
+	}))
+	defer mockServer.Close()
+
+	initialCfg := config.LocalConfig{
+		CurrentContext: contextName,
+		Contexts: []config.ContextRef{
+			{Name: contextName, Server: mockServer.URL, User: userName},
+		},
+		Servers: []config.Server{
+			{Server: mockServer.URL},
+		},
+		Users: []config.User{
+			{Name: userName, AuthToken: expiredToken, RefreshToken: oldRefreshToken},
+		},
+		Auths: []config.Auth{
+			{Server: mockServer.URL, ClientId: "microcks-cli", ClientSecret: "secret"},
+		},
+	}
+
+	if err := config.WriteLocalConfig(initialCfg, configPath); err != nil {
+		t.Fatalf("failed to write initial config: %v", err)
+	}
+
+	apiURL, err := url.Parse(mockServer.URL + "/api/")
+	if err != nil {
+		t.Fatalf("failed to parse API URL: %v", err)
+	}
+
+	clients := make([]*microcksClient, concurrentClients)
+	cfgs := make([]*config.LocalConfig, concurrentClients)
+	for i := range concurrentClients {
+		cfgCopy, err := config.ReadLocalConfig(configPath)
+		if err != nil {
+			t.Fatalf("failed to read initial config for client %d: %v", i, err)
+		}
+		cfgs[i] = cfgCopy
+		clients[i] = &microcksClient{
+			ctx:          context.Background(),
+			APIURL:       apiURL,
+			AuthToken:    expiredToken,
+			RefreshToken: oldRefreshToken,
+			httpClient:   mockServer.Client(),
+		}
+	}
+
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan error, concurrentClients)
+	for i := range concurrentClients {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			if err := clients[idx].refreshAuthToken(cfgs[idx], contextName, configPath); err != nil {
+				errs <- err
+			}
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		t.Fatalf("concurrent refreshAuthToken returned error: %v", err)
+	}
+
+	if got := tokenHits.Load(); got != 1 {
+		t.Fatalf("expected token endpoint to be called once, got %d", got)
+	}
+
+	for i, cl := range clients {
+		if cl.AuthToken != validRefreshedToken {
+			t.Errorf("client[%d].AuthToken = %q, want %q", i, cl.AuthToken, validRefreshedToken)
+		}
+		if cl.RefreshToken != newRefreshToken {
+			t.Errorf("client[%d].RefreshToken = %q, want %q", i, cl.RefreshToken, newRefreshToken)
+		}
+	}
+
+	updatedCfg, err := config.ReadLocalConfig(configPath)
+	if err != nil {
+		t.Fatalf("failed to read updated config: %v", err)
+	}
+	user, err := updatedCfg.GetUser(userName)
+	if err != nil {
+		t.Fatalf("failed to get user %q: %v", userName, err)
+	}
+	if user.AuthToken != validRefreshedToken {
+		t.Errorf("persisted AuthToken = %q, want %q", user.AuthToken, validRefreshedToken)
+	}
+	if user.RefreshToken != newRefreshToken {
+		t.Errorf("persisted RefreshToken = %q, want %q", user.RefreshToken, newRefreshToken)
 	}
 }
