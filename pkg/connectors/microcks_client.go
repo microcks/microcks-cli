@@ -36,6 +36,7 @@ import (
 	"github.com/golang-jwt/jwt/v4"
 	"github.com/microcks/microcks-cli/pkg/config"
 	"github.com/microcks/microcks-cli/pkg/errors"
+	"github.com/microcks/microcks-cli/pkg/util"
 	"golang.org/x/oauth2"
 )
 
@@ -343,6 +344,15 @@ func (c *microcksClient) GetKeycloakURL() (string, error) {
 	return authServerURL + "/realms/" + realmName + "/", nil
 }
 
+func isTokenValid(authToken string) (bool, error) {
+	parser := jwt.NewParser(jwt.WithoutClaimsValidation())
+	var claims jwt.RegisteredClaims
+	if _, _, err := parser.ParseUnverified(authToken, &claims); err != nil {
+		return false, err
+	}
+	return claims.Valid() == nil, nil
+}
+
 func (c *microcksClient) refreshAuthToken(localCfg *config.LocalConfig, ctxName, configPath string) error {
 	if c.RefreshToken == "" {
 		// If we have no refresh token, there's no point in doing anything
@@ -356,19 +366,62 @@ func (c *microcksClient) refreshAuthToken(localCfg *config.LocalConfig, ctxName,
 		// No access token stored — user needs to log in.
 		return errors.Wrapf(errors.KindUsage, "not authenticated. Run `microcks login` first")
 	}
-	parser := jwt.NewParser(jwt.WithoutClaimsValidation())
-	var claims jwt.RegisteredClaims
-	_, _, err = parser.ParseUnverified(configCtx.User.AuthToken, &claims)
+	valid, err := isTokenValid(configCtx.User.AuthToken)
 	if err != nil {
 		return err
 	}
-	if claims.Valid() == nil {
+	if valid {
 		// token is still valid
 		return nil
 	}
 
+	targetCfg := localCfg
+	if configPath != "" {
+		lock, err := util.AcquireFileLock(configPath + ".lock")
+		if err != nil {
+			return err
+		}
+		defer func() {
+			if unlockErr := lock.Unlock(); unlockErr != nil {
+				log.Printf("Warning: failed to unlock config file lock: %v", unlockErr)
+			}
+		}()
+
+		// Re-read config under the lock in case another process already refreshed the token.
+		freshCfg, err := config.ReadLocalConfig(configPath)
+		if err != nil {
+			return err
+		}
+		if freshCfg != nil {
+			freshCtx, err := freshCfg.ResolveContext(ctxName)
+			if err != nil {
+				return err
+			}
+			if freshCtx.User.AuthToken == "" {
+				// No access token stored — user needs to log in.
+				return errors.Wrapf(errors.KindUsage, "not authenticated. Run `microcks login` first")
+			}
+			valid, err := isTokenValid(freshCtx.User.AuthToken)
+			if err != nil {
+				return err
+			}
+			if valid {
+				c.AuthToken = freshCtx.User.AuthToken
+				c.RefreshToken = freshCtx.User.RefreshToken
+				localCfg.UpsertUser(freshCtx.User)
+				return nil
+			}
+			if freshCtx.User.RefreshToken == "" {
+				return nil
+			}
+			c.RefreshToken = freshCtx.User.RefreshToken
+			targetCfg = freshCfg
+			configCtx = freshCtx
+		}
+	}
+
 	log.Printf("Auth token no longer valid. Refreshing")
-	auth, err := localCfg.GetAuth(configCtx.Server.Server)
+	auth, err := targetCfg.GetAuth(configCtx.Server.Server)
 	if err != nil {
 		return err
 	}
@@ -378,16 +431,16 @@ func (c *microcksClient) refreshAuthToken(localCfg *config.LocalConfig, ctxName,
 	}
 	c.AuthToken = authToken
 	c.RefreshToken = refreshToken
-	localCfg.UpsertUser(config.User{
+	updatedUser := config.User{
 		Name:         configCtx.User.Name,
 		AuthToken:    authToken,
 		RefreshToken: refreshToken,
-	})
-	err = config.WriteLocalConfig(*localCfg, configPath)
-	if err != nil {
-		return err
 	}
-	return nil
+	targetCfg.UpsertUser(updatedUser)
+	if targetCfg != localCfg {
+		localCfg.UpsertUser(updatedUser)
+	}
+	return config.WriteLocalConfig(*targetCfg, configPath)
 }
 
 func (c *microcksClient) redeemRefreshToken(auth config.Auth) (string, string, error) {

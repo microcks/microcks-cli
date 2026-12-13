@@ -18,6 +18,7 @@ package util
 
 import (
 	"os"
+	"path/filepath"
 
 	"gopkg.in/yaml.v2"
 )
@@ -41,12 +42,45 @@ func Unmarshal(data []byte, obj interface{}) error {
 	return unmarshalObject(data, obj)
 }
 
-// MarshalLocalYAMLFile writes JSON or YAML to a file on disk.
+// MarshalLocalYAMLFile writes JSON or YAML to a file on disk atomically by
+// writing to a temporary file in the same directory and renaming it.
 // The caller is responsible for checking error return values.
 func MarshalLocalYAMLFile(path string, obj interface{}) error {
 	yamlData, err := yaml.Marshal(obj)
-	if err == nil {
-		err = os.WriteFile(path, yamlData, 0o600)
+	if err != nil {
+		return err
 	}
-	return err
+
+	dir := filepath.Dir(path)
+	tmpFile, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmpFile.Name()
+	defer func() {
+		if tmpPath != "" {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := tmpFile.Chmod(0o600); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if _, err := tmpFile.Write(yamlData); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	tmpPath = ""
+	return nil
 }
