@@ -29,6 +29,8 @@ import (
 	"github.com/spf13/cobra"
 )
 
+var newContainerClient = connectors.NewContainerClient
+
 func NewStartCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command {
 	var (
 		name         string
@@ -83,7 +85,7 @@ microcks start --name [name of you container/instance]`,
 				if instanceDriver == "" {
 					instanceDriver = driver
 				}
-				containerClient, err := connectors.NewContainerClient(instanceDriver)
+				containerClient, err := newContainerClient(instanceDriver)
 				if err != nil {
 					return errors.Wrap(errors.KindEnvironment, err)
 				}
@@ -112,24 +114,28 @@ microcks start --name [name of you container/instance]`,
 					Name: name, Server: server, Context: server, Status: "running",
 				})
 			case "Exited":
-				containerClient, err := connectors.NewContainerClient(instance.Driver)
+				containerClient, err := newContainerClient(instance.Driver)
 				if err != nil {
 					return errors.Wrap(errors.KindEnvironment, err)
 				}
 				if err := containerClient.StartContainer(instance.ContainerID); err != nil {
-					if closeErr := containerClient.CloseClient(); closeErr != nil {
-						return errors.Wrapf(errors.KindEnvironment, "failed to start container: %v; closing container client: %v", err, closeErr)
-					}
-					return errors.Wrap(errors.KindEnvironment, fmt.Errorf("failed to start container: %w", err))
+					return closeContainerClientWithErr(containerClient, fmt.Errorf("failed to start container: %w", err))
 				}
 				if err := containerClient.CloseClient(); err != nil {
 					return errors.Wrap(errors.KindEnvironment, fmt.Errorf("closing container client: %w", err))
 				}
 				instance.Status = "Running"
 			default:
-				containerClient, err := connectors.NewContainerClient(driver)
+				containerClient, err := newContainerClient(driver)
 				if err != nil {
 					return errors.Wrap(errors.KindEnvironment, err)
+				}
+				exists, err := containerClient.ContainerExists(name)
+				if err != nil {
+					return closeContainerClientWithErr(containerClient, fmt.Errorf("failed to check existing container: %w", err))
+				}
+				if exists {
+					return closeContainerClientWithErr(containerClient, fmt.Errorf("a container named %q already exists in %s — remove or stop it, or pass a different --name", name, driver))
 				}
 				containerId, err := containerClient.CreateContainer(connectors.ContainerOpts{
 					Image:      imageName,
@@ -139,17 +145,11 @@ microcks start --name [name of you container/instance]`,
 					Output:     progress,
 				})
 				if err != nil {
-					if closeErr := containerClient.CloseClient(); closeErr != nil {
-						return errors.Wrapf(errors.KindEnvironment, "failed to create container: %v; closing container client: %v", err, closeErr)
-					}
-					return errors.Wrap(errors.KindEnvironment, fmt.Errorf("failed to create container: %w", err))
+					return closeContainerClientWithErr(containerClient, fmt.Errorf("failed to create container: %w", err))
 				}
 
 				if err := containerClient.StartContainer(containerId); err != nil {
-					if closeErr := containerClient.CloseClient(); closeErr != nil {
-						return errors.Wrapf(errors.KindEnvironment, "failed to start container: %v; closing container client: %v", err, closeErr)
-					}
-					return errors.Wrap(errors.KindEnvironment, fmt.Errorf("failed to start container: %w", err))
+					return closeContainerClientWithErr(containerClient, fmt.Errorf("failed to start container: %w", err))
 				}
 				if err := containerClient.CloseClient(); err != nil {
 					return errors.Wrap(errors.KindEnvironment, fmt.Errorf("closing container client: %w", err))
@@ -243,6 +243,13 @@ type instanceStartResult struct {
 	Server  string `json:"server"`
 	Context string `json:"context"`
 	Status  string `json:"status"`
+}
+
+func closeContainerClientWithErr(containerClient connectors.ContainerClient, primaryErr error) error {
+	if closeErr := containerClient.CloseClient(); closeErr != nil {
+		return errors.Wrapf(errors.KindEnvironment, "%v; closing container client: %v", primaryErr, closeErr)
+	}
+	return errors.Wrap(errors.KindEnvironment, primaryErr)
 }
 
 func writeStartResult(outputFormat string, result instanceStartResult) error {
