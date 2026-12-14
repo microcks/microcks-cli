@@ -1,15 +1,18 @@
 ## `microcks stop` – Stop a Local Microcks Instance
-Stops the running Microcks instance associated with the current context. Cleans up config if --rm was used during start.
+Stops the local Microcks instance associated with `--microcks-context`, or with the current context if the flag is omitted. Cleans up the stopped instance's config if `--rm` was used during start.
 
 ### Usage
 ```bash
-microcks stop
+microcks stop [--microcks-context <context>]
 ```
 
 ### Examples
 ```bash
 # Stop the running instance linked to the current context
-microcks stop    
+microcks stop
+
+# Stop a local instance in another context
+microcks stop --microcks-context http://localhost:8586
 ```
 
 ### Options Inherited from Parent Commands
