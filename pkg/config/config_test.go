@@ -18,8 +18,18 @@ package config
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"math/big"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -187,34 +197,108 @@ func TestCreateTLSConfig(t *testing.T) {
 	// 1. Defaults
 	InsecureTLS = false
 	CaCertPaths = ""
-	cfg := CreateTLSConfig()
+	cfg, err := CreateTLSConfig()
+	require.NoError(t, err)
 	assert.NotNil(t, cfg)
 	assert.False(t, cfg.InsecureSkipVerify)
 	assert.Nil(t, cfg.RootCAs)
 
 	// 2. Insecure TLS
 	InsecureTLS = true
-	cfg = CreateTLSConfig()
+	cfg, err = CreateTLSConfig()
+	require.NoError(t, err)
 	assert.True(t, cfg.InsecureSkipVerify)
 
 	// 3. CA Cert Paths
 	InsecureTLS = false
-	tmpDir := t.TempDir()
-	certFile := filepath.Join(tmpDir, "dummy.crt")
-
-	dummyCertPEM := []byte(`-----BEGIN CERTIFICATE-----
-MIIBtzCCAV2gAwIBAgIJAJ1V7U8W5B5tMA0GCSqGSIb3DQEBCwUAMBAxDjAMBgNV
-BAMMBXRlc3RjYTAeFw0yNjA4MDEwMDAwMDBaFw0zNjA4MDEwMDAwMDBaMBAxDjAM
-BgNVBAMMBXRlc3RjYTBcMA0GCSqGSIb3DQEBAQUAA0sAMEgCQQC1jF
------END CERTIFICATE-----`)
-
-	err := os.WriteFile(certFile, dummyCertPEM, 0o600)
-	require.NoError(t, err)
+	certFile := writeTestCACert(t, t.TempDir(), "ca.crt")
 
 	CaCertPaths = certFile
-	cfg = CreateTLSConfig()
+	cfg, err = CreateTLSConfig()
+	require.NoError(t, err)
 	assert.NotNil(t, cfg)
 	assert.NotNil(t, cfg.RootCAs)
+
+	// 4. Several valid CA files
+	CaCertPaths = certFile + "," + writeTestCACert(t, t.TempDir(), "other.crt")
+	cfg, err = CreateTLSConfig()
+	require.NoError(t, err)
+	assert.NotNil(t, cfg.RootCAs)
+}
+
+func TestCreateTLSConfigRejectsBadCACertFiles(t *testing.T) {
+	oldInsecure := InsecureTLS
+	oldCaCertPaths := CaCertPaths
+	defer func() {
+		InsecureTLS = oldInsecure
+		CaCertPaths = oldCaCertPaths
+	}()
+	InsecureTLS = false
+
+	dir := t.TempDir()
+	validFile := writeTestCACert(t, dir, "valid.crt")
+	missingFile := filepath.Join(dir, "missing.crt")
+	emptyFile := filepath.Join(dir, "empty.crt")
+	require.NoError(t, os.WriteFile(emptyFile, nil, 0o600))
+	garbageFile := filepath.Join(dir, "garbage.crt")
+	require.NoError(t, os.WriteFile(garbageFile, []byte("this is not a certificate"), 0o600))
+	truncatedFile := filepath.Join(dir, "truncated.crt")
+	require.NoError(t, os.WriteFile(truncatedFile, []byte("-----BEGIN CERTIFICATE-----\nMIIBtzCCAV2gAwIBAgIJAJ1V7U8W5B5t\n-----END CERTIFICATE-----\n"), 0o600))
+
+	tests := []struct {
+		name        string
+		paths       string
+		badFile     string
+		wantMissing bool
+	}{
+		{name: "missing file", paths: missingFile, badFile: missingFile, wantMissing: true},
+		{name: "empty file", paths: emptyFile, badFile: emptyFile},
+		{name: "not PEM", paths: garbageFile, badFile: garbageFile},
+		{name: "truncated PEM", paths: truncatedFile, badFile: truncatedFile},
+		{name: "valid then missing", paths: validFile + "," + missingFile, badFile: missingFile, wantMissing: true},
+		{name: "valid then invalid", paths: validFile + "," + garbageFile, badFile: garbageFile},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			CaCertPaths = tc.paths
+
+			var cfg *tls.Config
+			var err error
+			stdout := captureStdout(t, func() {
+				cfg, err = CreateTLSConfig()
+			})
+
+			require.Error(t, err)
+			assert.Nil(t, cfg)
+			assert.Contains(t, err.Error(), tc.badFile)
+			assert.Equal(t, tc.wantMissing, errors.Is(err, fs.ErrNotExist))
+			assert.Empty(t, stdout, "CreateTLSConfig must not print to stdout")
+		})
+	}
+}
+
+// writeTestCACert writes a freshly generated self-signed CA certificate in PEM form and returns its path.
+func writeTestCACert(t *testing.T, dir, name string) string {
+	t.Helper()
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "microcks-cli test CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+
+	path := filepath.Join(dir, name)
+	require.NoError(t, os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600))
+	return path
 }
 
 func TestDefaultPaths(t *testing.T) {

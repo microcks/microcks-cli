@@ -227,7 +227,10 @@ func NewClient(opts ClientOptions) (MicrocksClient, error) {
 	}
 
 	if config.InsecureTLS || len(config.CaCertPaths) > 0 {
-		tlsConfig := config.CreateTLSConfig()
+		tlsConfig, err := config.CreateTLSConfig()
+		if err != nil {
+			return nil, errors.Wrap(errors.KindUsage, err)
+		}
 		tr := &http.Transport{
 			TLSClientConfig: tlsConfig,
 		}
@@ -271,7 +274,10 @@ func NewMicrocksClientWithContext(ctx context.Context, apiURL string) (MicrocksC
 	mc.APIURL = u
 
 	if config.InsecureTLS || len(config.CaCertPaths) > 0 {
-		tlsConfig := config.CreateTLSConfig()
+		tlsConfig, err := config.CreateTLSConfig()
+		if err != nil {
+			return nil, errors.Wrap(errors.KindUsage, err)
+		}
 		tr := &http.Transport{
 			TLSClientConfig: tlsConfig,
 		}
