@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/microcks/microcks-cli/pkg/config"
@@ -55,6 +56,9 @@ microcks start --driver [driver you want either 'docker' or 'podman']
 # Define name of your microcks container/instance
 microcks start --name [name of you container/instance]`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := validateStartPort(hostPort); err != nil {
+				return errors.Wrap(errors.KindUsage, err)
+			}
 			if !output.IsTextOrJSON(outputFormat) {
 				return errors.Wrapf(errors.KindUsage, "--output must be one of: text, json")
 			}
@@ -236,6 +240,14 @@ microcks start --name [name of you container/instance]`,
 	startCmd.Flags().BoolVar(&noWait, "no-wait", false, "return as soon as the container is started, without waiting for the Microcks server to be ready")
 	startCmd.Flags().StringVar(&outputFormat, "output", "text", "Output format: text or json")
 	return startCmd
+}
+
+func validateStartPort(port string) error {
+	portNum, err := strconv.Atoi(port)
+	if err != nil || portNum < 1 || portNum > 65535 {
+		return fmt.Errorf("--port must be a number between 1 and 65535, got %q", port)
+	}
+	return nil
 }
 
 type instanceStartResult struct {
