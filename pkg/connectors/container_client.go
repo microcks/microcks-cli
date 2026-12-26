@@ -191,6 +191,16 @@ func NewPodmanClient() (*containerClient, error) {
 func (cli *containerClient) CreateContainer(opts ContainerOpts) (containerID string, resultErr error) {
 	ctx := context.Background()
 
+	if opts.Name != "" {
+		exists, err := cli.ContainerExists(opts.Name)
+		if err != nil {
+			return "", errors.Wrap(errors.KindEnvironment, fmt.Errorf("checking existing container %q: %w", opts.Name, err))
+		}
+		if exists {
+			return "", errors.Wrapf(errors.KindEnvironment, "a container named %q already exists", opts.Name)
+		}
+	}
+
 	// Define exposed port and bindings
 	exposedPort, err := nat.NewPort("tcp", "8080")
 	if err != nil {
