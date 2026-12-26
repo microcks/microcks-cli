@@ -19,6 +19,7 @@ package cmd
 import (
 	"fmt"
 	"log"
+	"slices"
 
 	"github.com/microcks/microcks-cli/pkg/config"
 	"github.com/microcks/microcks-cli/pkg/connectors"
@@ -33,6 +34,10 @@ func NewStopCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command {
 		Short: "stop microcks instance",
 		Long:  "stop microcks instance",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			contextName := globalClientOpts.Context
+			if contextName == "" && cmd.Flags().Changed("microcks-context") {
+				return errors.Wrapf(errors.KindUsage, "--microcks-context requires a non-empty context name")
+			}
 
 			configFile := globalClientOpts.ConfigPath
 			localConfig, err := config.ReadLocalConfig(configFile)
@@ -41,12 +46,18 @@ func NewStopCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command {
 			}
 
 			if localConfig == nil {
+				if contextName != "" {
+					return errors.Wrapf(errors.KindNotFound, "context %q does not exist: local config not found", contextName)
+				}
 				fmt.Println("Config not found, nothing to stop")
 				return nil
 			}
 
-			ctx, err := localConfig.ResolveContext("")
+			ctx, err := localConfig.ResolveContext(contextName)
 			if err != nil {
+				if contextName != "" {
+					return errors.Wrap(errors.KindNotFound, err)
+				}
 				return err
 			}
 			instance := ctx.Instance
@@ -83,12 +94,22 @@ func NewStopCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command {
 				if !ok {
 					return errors.Wrapf(errors.KindNotFound, "context %q does not exist", ctx.Name)
 				}
-				localConfig.RemoveServer(ctx.Server.Server)
-				localConfig.RemoveUser(ctx.User.Name)
-				localConfig.RemoveAuth(ctx.Server.Server)
+				if !slices.ContainsFunc(localConfig.Contexts, func(ref config.ContextRef) bool {
+					return ref.Server == ctx.Server.Server
+				}) {
+					localConfig.RemoveServer(ctx.Server.Server)
+					localConfig.RemoveAuth(ctx.Server.Server)
+				}
+				if !slices.ContainsFunc(localConfig.Contexts, func(ref config.ContextRef) bool {
+					return ref.User == ctx.User.Name
+				}) {
+					localConfig.RemoveUser(ctx.User.Name)
+				}
 				localConfig.RemoveInstance(instance.ContainerID)
 
-				localConfig.CurrentContext = ""
+				if localConfig.CurrentContext == ctx.Name {
+					localConfig.CurrentContext = ""
+				}
 				log.Printf("Instance %s removed successfully", instance.Name)
 			} else {
 				instance.Status = "Exited"
