@@ -16,6 +16,9 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 )
@@ -178,5 +181,94 @@ func TestWatchConfig_UpsertEntry_MergesAndDeduplicatesContexts(t *testing.T) {
 	}
 	if !slices.Contains(w.Entries[0].Context, "prod") {
 		t.Fatalf("expected prod to be added, got %v", w.Entries[0].Context)
+	}
+}
+
+func TestReadLocalConfig_MissingFile(t *testing.T) {
+	cfg, err := ReadLocalConfig(filepath.Join(t.TempDir(), "nonexistent"))
+	if err != nil {
+		t.Fatalf("expected nil error for missing file, got %v", err)
+	}
+	if cfg != nil {
+		t.Fatalf("expected nil config for missing file, got %+v", cfg)
+	}
+}
+
+func TestReadLocalConfig_InvalidYAML(t *testing.T) {
+	configPath := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(configPath, []byte(":::invalid"), 0o600); err != nil {
+		t.Fatalf("failed to write test config: %v", err)
+	}
+
+	cfg, err := ReadLocalConfig(configPath)
+	if err == nil {
+		t.Fatal("expected YAML parse error, got nil")
+	}
+	if cfg != nil {
+		t.Fatalf("expected nil config on error, got %+v", cfg)
+	}
+}
+
+func TestReadLocalConfig_UnreadableFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Skipping 0000 file permission test on Windows")
+	}
+
+	configPath := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(configPath, []byte("current-context: ctx1"), 0o000); err != nil {
+		t.Fatalf("failed to write test config: %v", err)
+	}
+
+	cfg, err := ReadLocalConfig(configPath)
+	if err == nil {
+		t.Fatal("expected error for unreadable config file, got nil")
+	}
+	if cfg != nil {
+		t.Fatalf("expected nil config on error, got %+v", cfg)
+	}
+}
+
+func TestReadLocalConfig_StatError(t *testing.T) {
+	notADir := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(notADir, []byte("x"), 0o600); err != nil {
+		t.Fatalf("failed to write file: %v", err)
+	}
+
+	cfg, err := ReadLocalConfig(filepath.Join(notADir, "config"))
+	if err == nil {
+		t.Fatal("expected stat error (ENOTDIR), got nil")
+	}
+	if cfg != nil {
+		t.Fatalf("expected nil config on stat error, got %+v", cfg)
+	}
+}
+
+func TestReadLocalWatchConfig_InvalidYAML(t *testing.T) {
+	watchPath := filepath.Join(t.TempDir(), "watch")
+	if err := os.WriteFile(watchPath, []byte(":::invalid"), 0o600); err != nil {
+		t.Fatalf("failed to write test watch config: %v", err)
+	}
+
+	cfg, err := ReadLocalWatchConfig(watchPath)
+	if err == nil {
+		t.Fatal("expected YAML parse error, got nil")
+	}
+	if cfg != nil {
+		t.Fatalf("expected nil watch config on error, got %+v", cfg)
+	}
+}
+
+func TestReadLocalConfig_DirectoryPath(t *testing.T) {
+	dirPath := filepath.Join(t.TempDir(), "configdir")
+	if err := os.Mkdir(dirPath, 0o600); err != nil {
+		t.Fatalf("failed to create test dir: %v", err)
+	}
+
+	cfg, err := ReadLocalConfig(dirPath)
+	if err == nil {
+		t.Fatal("expected read error for directory path, got nil")
+	}
+	if cfg != nil {
+		t.Fatalf("expected nil config on error, got %+v", cfg)
 	}
 }
