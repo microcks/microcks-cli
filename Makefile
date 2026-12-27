@@ -16,6 +16,14 @@ build-local:
 clean:
 	rm -rf ${CURRENT_DIR}/build/dist
 
+.PHONY: test
+test:
+	go test ./...
+
+.PHONY: vet
+vet:
+	go vet ./...
+
 .PHONY: build-binaries
 build-binaries: 
 	make BIN_NAME=${CLI_NAME}-linux-amd64 GOOS=linux build-local
