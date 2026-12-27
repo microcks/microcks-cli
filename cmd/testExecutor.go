@@ -38,6 +38,7 @@ type testParams struct {
 	operationsHeaders  string
 	oAuth2Context      string
 	outputFormat       string
+	outputFile         string
 	artifactPath       string
 	suppressOutput     bool
 }
@@ -103,7 +104,7 @@ func runTestAndWait(mc connectors.MicrocksClient, params testParams) (bool, stri
 	}
 
 	if !params.suppressOutput {
-		if err := renderTestResult(mc, testResultID, params.outputFormat, params.artifactPath); err != nil {
+		if err := renderTestResult(mc, testResultID, params.outputFormat, params.outputFile, params.artifactPath); err != nil {
 			return false, testResultID, err
 		}
 	}
@@ -114,7 +115,7 @@ func runTestAndWait(mc connectors.MicrocksClient, params testParams) (bool, stri
 // renderTestResult fetches the full result and writes it to stdout in the
 // requested format. artifactPath (when set) lets the github-actions formatter
 // map failures to file:line.
-func renderTestResult(mc connectors.MicrocksClient, testResultID, format, artifactPath string) error {
+func renderTestResult(mc connectors.MicrocksClient, testResultID, format, outputFile, artifactPath string) error {
 	if format == "" {
 		format = string(output.FormatText)
 	}
@@ -131,7 +132,18 @@ func renderTestResult(mc connectors.MicrocksClient, testResultID, format, artifa
 		return fmt.Errorf("Got error when formatting test result: %s", err)
 	}
 	if rendered != "" {
-		fmt.Println(rendered)
+		if outputFile == "" {
+			fmt.Println(rendered)
+			return nil
+		}
+		file, err := os.OpenFile(outputFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+		if err != nil {
+			return fmt.Errorf("opening output file: %w", err)
+		}
+		defer file.Close()
+		if _, err := file.WriteString(rendered); err != nil {
+			return fmt.Errorf("writing output file: %w", err)
+		}
 	}
 	return nil
 }

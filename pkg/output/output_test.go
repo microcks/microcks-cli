@@ -16,6 +16,7 @@
 package output
 
 import (
+	"encoding/xml"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,7 +42,7 @@ func sampleResult() *connectors.TestResult {
 }
 
 func TestNewFormatterAndIsValid(t *testing.T) {
-	for _, f := range []string{"text", "json", "yaml", "github-actions"} {
+	for _, f := range []string{"text", "json", "yaml", "github-actions", "junit"} {
 		if !IsValid(f) {
 			t.Errorf("expected %q to be valid", f)
 		}
@@ -54,6 +55,34 @@ func TestNewFormatterAndIsValid(t *testing.T) {
 	}
 	if _, err := NewFormatter("xml"); err == nil {
 		t.Error("expected NewFormatter(xml) to error")
+	}
+}
+
+func TestJUnitFormatter(t *testing.T) {
+	out, err := (&JUnitFormatter{}).Format(sampleResult())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var suites junitTestSuites
+	if err := xml.Unmarshal([]byte(out), &suites); err != nil {
+		t.Fatalf("invalid JUnit XML: %v\n%s", err, out)
+	}
+	if len(suites.Suites) != 1 {
+		t.Fatalf("expected one suite, got %d", len(suites.Suites))
+	}
+	suite := suites.Suites[0]
+	if suite.Name != "abc123" || suite.Tests != 2 || suite.Failures != 1 || suite.Time != 1.5 {
+		t.Errorf("unexpected suite: %+v", suite)
+	}
+	if len(suite.Cases) != 2 {
+		t.Fatalf("expected two testcases, got %d", len(suite.Cases))
+	}
+	if suite.Cases[0].Name != "GET /products" || suite.Cases[0].Failure != nil {
+		t.Errorf("unexpected passing testcase: %+v", suite.Cases[0])
+	}
+	if suite.Cases[1].Failure == nil || suite.Cases[1].Failure.Message != "price: expected number\ngot string" {
+		t.Errorf("unexpected failure: %+v", suite.Cases[1].Failure)
 	}
 }
 

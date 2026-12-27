@@ -16,6 +16,7 @@
 package cmd
 
 import (
+	"os"
 	"testing"
 
 	"github.com/microcks/microcks-cli/pkg/connectors"
@@ -23,6 +24,33 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type mockMicrocksClientResult struct {
+	connectors.MicrocksClient
+	result *connectors.TestResult
+}
+
+func (m *mockMicrocksClientResult) GetFullTestResult(string) (*connectors.TestResult, error) {
+	return m.result, nil
+}
+
+func TestRenderTestResultToFile(t *testing.T) {
+	path := t.TempDir() + string(os.PathSeparator) + "result.json"
+	client := &mockMicrocksClientResult{
+		result: &connectors.TestResult{ID: "result-1", Success: true},
+	}
+
+	if err := renderTestResult(client, "result-1", "json", path, ""); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) == 0 || data[0] != '{' {
+		t.Fatalf("unexpected output: %q", data)
+	}
+}
 
 type mockMicrocksClientPollingTimeout struct {
 	connectors.MicrocksClient
