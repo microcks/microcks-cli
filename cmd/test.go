@@ -90,25 +90,9 @@ func NewTestCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command {
 			}
 
 			// Compute time to wait in milliseconds.
-			var waitForMilliseconds int64
-			if strings.HasSuffix(waitFor, "milli") {
-				n, err := strconv.ParseInt(waitFor[:len(waitFor)-5], 0, 64)
-				if err != nil {
-					return errors.Wrapf(errors.KindUsage, "--waitFor value %q is not a valid number", waitFor)
-				}
-				waitForMilliseconds = n
-			} else if strings.HasSuffix(waitFor, "sec") {
-				n, err := strconv.ParseInt(waitFor[:len(waitFor)-3], 0, 64)
-				if err != nil {
-					return errors.Wrapf(errors.KindUsage, "--waitFor value %q is not a valid number", waitFor)
-				}
-				waitForMilliseconds = n * 1000
-			} else if strings.HasSuffix(waitFor, "min") {
-				n, err := strconv.ParseInt(waitFor[:len(waitFor)-3], 0, 64)
-				if err != nil {
-					return errors.Wrapf(errors.KindUsage, "--waitFor value %q is not a valid number", waitFor)
-				}
-				waitForMilliseconds = n * 60 * 1000
+			waitForMilliseconds, err := parseWaitFor(waitFor)
+			if err != nil {
+				return err
 			}
 
 			params := testParams{
@@ -184,6 +168,33 @@ func NewTestCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command {
 	testCmd.AddCommand(newTestGetCommand(globalClientOpts))
 
 	return testCmd
+}
+
+// parseWaitFor converts a --waitFor value into milliseconds.
+// The value must be a base-10 integer with a milli, sec or min suffix, and it must be positive.
+func parseWaitFor(waitFor string) (int64, error) {
+	suffixLen := 0
+	var unitMillis int64
+	switch {
+	case strings.HasSuffix(waitFor, "milli"):
+		suffixLen, unitMillis = len("milli"), 1
+	case strings.HasSuffix(waitFor, "sec"):
+		suffixLen, unitMillis = len("sec"), 1000
+	case strings.HasSuffix(waitFor, "min"):
+		suffixLen, unitMillis = len("min"), 60*1000
+	default:
+		return 0, errors.Wrapf(errors.KindUsage, "--waitFor format is wrong. Accepted units are: milli, sec, min (e.g. 500milli, 30sec, 5min)")
+	}
+
+	n, err := strconv.ParseInt(waitFor[:len(waitFor)-suffixLen], 10, 64)
+	if err != nil {
+		return 0, errors.Wrapf(errors.KindUsage, "--waitFor value %q is not a valid number", waitFor)
+	}
+	if n <= 0 {
+		return 0, errors.Wrapf(errors.KindUsage, "--waitFor value %q must be greater than zero", waitFor)
+	}
+
+	return n * unitMillis, nil
 }
 
 func validateTestEndpoint(testEndpoint string) error {
