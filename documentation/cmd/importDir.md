@@ -65,10 +65,20 @@ The command automatically detects and imports the following file types:
 
 🔍 File Type Detection
 
-The command automatically determines which files should be marked as primary artifacts:
-- Files containing "openapi" or "swagger" in the filename are marked as primary
-- Files containing "postman", "collection", "metadata" or "examples" in the filename are marked as secondary
-- All other files default to primary
+The command reads each file to decide whether it is a primary or a secondary artifact. Primary artifacts are imported first, so secondary artifacts can complete the services they define.
+
+- Files with a top level `openapi`, `swagger` or `asyncapi` key are primary
+- Microcks `APIExamples` and `APIMetadata` files (`apiVersion: mocks.microcks.io/...`) are secondary
+- Postman collections are primary, unless they complete a service defined in the same import:
+  - A collection is secondary when an OpenAPI, Swagger or AsyncAPI file in the directory has the same name and version (`info.title` and `info.version`)
+  - The collection name is `info.name`; its version comes from `info.version`, or from `version=x.y` in `info.description`
+  - A collection with no version, or one imported next to a primary file whose service cannot be read (for example a SoapUI project), stays secondary
+- Other files fall back to their filename:
+  - Files containing "openapi" or "swagger" in the filename are marked as primary
+  - Files containing "postman", "collection", "metadata" or "examples" in the filename are marked as secondary
+  - All other files default to primary
+
+> A Postman collection that completes a service imported earlier, outside this directory, is now imported as primary. Import it with `microcks import <file>:false` to keep it secondary.
 
 📊 Output
 
