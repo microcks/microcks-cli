@@ -46,8 +46,22 @@ func (m *MockMicrocksClient) UploadArtifact(file string, main bool) (string, err
 
 type MockFileSystem struct {
 	Files      map[string]bool // path -> isDir
+	Contents   map[string]string
 	StatErrors map[string]error
 	WalkErrors map[string]error
+	Reads      map[string]int
+}
+
+func (m *MockFileSystem) ReadFile(path string) ([]byte, error) {
+	if m.Reads == nil {
+		m.Reads = map[string]int{}
+	}
+	m.Reads[path]++
+	content, exists := m.Contents[path]
+	if !exists {
+		return nil, os.ErrNotExist
+	}
+	return []byte(content), nil
 }
 
 func (m *MockFileSystem) Stat(path string) (os.FileInfo, error) {
@@ -350,9 +364,71 @@ func TestDetectFileTypeWithLogic(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.filePath, func(t *testing.T) {
-			result := detectFileType(tt.filePath)
+			result := detectFileType(&MockFileSystem{}, tt.filePath)
 			assert.Equal(t, tt.expected.Extension, result.Extension)
 			assert.Equal(t, tt.expected.IsPrimary, result.IsPrimary)
+		})
+	}
+}
+
+func TestDetectFileTypeUsesFileContent(t *testing.T) {
+	tests := []struct {
+		fileName  string
+		content   string
+		isPrimary bool
+	}{
+		{
+			fileName:  "payments-examples.yaml",
+			content:   "openapi: 3.0.2\ninfo:\n  title: Payments\n",
+			isPrimary: true,
+		},
+		{
+			fileName:  "user-metadata-api.json",
+			content:   `{"openapi": "3.1.0", "info": {"title": "Users"}}`,
+			isPrimary: true,
+		},
+		{
+			fileName:  "legacy-collection.json",
+			content:   `{"swagger": "2.0", "info": {"title": "Legacy"}}`,
+			isPrimary: true,
+		},
+		{
+			fileName:  "events-collection.yaml",
+			content:   "asyncapi: '2.6.0'\ninfo:\n  title: Events\n",
+			isPrimary: true,
+		},
+		{
+			fileName:  "openapi-examples.yaml",
+			content:   "apiVersion: mocks.microcks.io/v1alpha1\nkind: APIExamples\n",
+			isPrimary: false,
+		},
+		{
+			fileName:  "swagger-metadata.yml",
+			content:   "apiVersion: mocks.microcks.io/v1alpha1\nkind: APIMetadata\n",
+			isPrimary: false,
+		},
+		{
+			fileName:  "orders-postman.json",
+			content:   `{"info": {"name": "Orders", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"}}`,
+			isPrimary: false,
+		},
+		{
+			fileName:  "service.yaml",
+			content:   "apiVersion: v1\nkind: Service\n",
+			isPrimary: true,
+		},
+	}
+
+	dir := t.TempDir()
+	for _, tt := range tests {
+		t.Run(tt.fileName, func(t *testing.T) {
+			path := filepath.Join(dir, tt.fileName)
+			require.NoError(t, os.WriteFile(path, []byte(tt.content), 0o600))
+
+			result := detectFileType(&RealFileSystem{}, path)
+
+			assert.Equal(t, filepath.Ext(tt.fileName), result.Extension)
+			assert.Equal(t, tt.isPrimary, result.IsPrimary)
 		})
 	}
 }

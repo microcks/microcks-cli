@@ -24,6 +24,7 @@ import (
 	"github.com/microcks/microcks-cli/pkg/connectors"
 	"github.com/microcks/microcks-cli/pkg/errors"
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
 
 // MicrocksClient interface for dependency injection
@@ -32,8 +33,10 @@ type MicrocksClient interface {
 }
 
 type FileType struct {
-	Extension string
-	IsPrimary bool
+	Extension         string
+	IsPrimary         bool
+	PostmanCollection bool
+	Service           string
 }
 
 type ImportResult struct {
@@ -55,6 +58,7 @@ type FileSystem interface {
 	Stat(path string) (os.FileInfo, error)
 	Walk(root string, walkFn filepath.WalkFunc) error
 	ReadDir(name string) ([]os.DirEntry, error)
+	ReadFile(path string) ([]byte, error)
 }
 
 type RealFileSystem struct{}
@@ -69,6 +73,10 @@ func (fs *RealFileSystem) Walk(root string, walkFn filepath.WalkFunc) error {
 
 func (fs *RealFileSystem) ReadDir(name string) ([]os.DirEntry, error) {
 	return os.ReadDir(name)
+}
+
+func (fs *RealFileSystem) ReadFile(path string) ([]byte, error) {
+	return os.ReadFile(path)
 }
 
 var supportedExtensions = map[string]bool{
@@ -212,9 +220,10 @@ func ImportDirectory(client MicrocksClient, fs FileSystem, dirPath string, confi
 	}
 
 	// Secondary artifacts can only enrich API definitions that already exist.
+	fileTypes := classifyFiles(fs, files)
 	var primary, secondary []string
 	for _, file := range files {
-		if detectFileType(file).IsPrimary {
+		if fileTypes[file].IsPrimary {
 			primary = append(primary, file)
 		} else {
 			secondary = append(secondary, file)
@@ -223,7 +232,7 @@ func ImportDirectory(client MicrocksClient, fs FileSystem, dirPath string, confi
 	orderedFiles := append(primary, secondary...)
 
 	for _, file := range orderedFiles {
-		fileType := detectFileType(file)
+		fileType := fileTypes[file]
 
 		msg, err := client.UploadArtifact(file, fileType.IsPrimary)
 		if err != nil {
@@ -302,9 +311,42 @@ func findSpecificationFiles(fs FileSystem, dirPath string, recursive bool, patte
 	return files, err
 }
 
-func detectFileType(filePath string) FileType {
+// classifyFiles detects each file type once, then imports a Postman collection as
+// primary when the directory holds no primary artifact for the service it would complete.
+func classifyFiles(fs FileSystem, files []string) map[string]FileType {
+	fileTypes := make(map[string]FileType, len(files))
+	primaryServices := map[string]bool{}
+	for _, file := range files {
+		fileTypes[file] = detectFileType(fs, file)
+		if fileTypes[file].IsPrimary {
+			primaryServices[fileTypes[file].Service] = true
+		}
+	}
+	for file, fileType := range fileTypes {
+		if completesNoKnownService(fileType, primaryServices) {
+			fileType.IsPrimary = true
+			fileTypes[file] = fileType
+		}
+	}
+	return fileTypes
+}
+
+func completesNoKnownService(fileType FileType, primaryServices map[string]bool) bool {
+	unknownPrimary := primaryServices[""]
+	return fileType.PostmanCollection && fileType.Service != "" && !unknownPrimary && !primaryServices[fileType.Service]
+}
+
+func detectFileType(fs FileSystem, filePath string) FileType {
 	fileName := strings.ToLower(filepath.Base(filePath))
 	ext := filepath.Ext(filePath)
+
+	content, spec := readContent(fs, filePath)
+	if isPrimary, known := detectPrimaryFromContent(content); known {
+		return FileType{Extension: ext, IsPrimary: isPrimary, Service: serviceKey(spec.Info.Title, spec.Info.Version)}
+	}
+	if isPostmanCollection(content) {
+		return FileType{Extension: ext, IsPrimary: false, PostmanCollection: true, Service: postmanService(content)}
+	}
 
 	// Default to primary for most files
 	isPrimary := true
@@ -322,4 +364,84 @@ func detectFileType(filePath string) FileType {
 		Extension: ext,
 		IsPrimary: isPrimary,
 	}
+}
+
+type specInfo struct {
+	Info struct {
+		Title   string `yaml:"title"`
+		Version string `yaml:"version"`
+	} `yaml:"info"`
+}
+
+func readContent(fs FileSystem, filePath string) (map[string]interface{}, specInfo) {
+	var spec specInfo
+	data, err := fs.ReadFile(filePath)
+	if err != nil {
+		return nil, spec
+	}
+	var doc map[string]interface{}
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return nil, spec
+	}
+	_ = yaml.Unmarshal(data, &spec)
+	return doc, spec
+}
+
+func isPostmanCollection(doc map[string]interface{}) bool {
+	info, ok := doc["info"].(map[string]interface{})
+	if !ok {
+		return false
+	}
+	_, hasID := info["_postman_id"]
+	schema, _ := info["schema"].(string)
+	return hasID || strings.Contains(schema, "schema.getpostman.com")
+}
+
+func serviceKey(name, version string) string {
+	return name + ":" + version
+}
+
+func postmanService(doc map[string]interface{}) string {
+	info, _ := doc["info"].(map[string]interface{})
+	name, _ := info["name"].(string)
+	version := postmanVersion(info)
+	if version == "" {
+		return ""
+	}
+	return serviceKey(name, version)
+}
+
+func postmanVersion(info map[string]interface{}) string {
+	if version, ok := info["version"]; ok {
+		return postmanStructuredVersion(version)
+	}
+	description, _ := info["description"].(string)
+	idx := strings.Index(description, "version=")
+	if idx < 0 {
+		return ""
+	}
+	return strings.TrimPrefix(strings.Fields(description[idx:])[0], "version=")
+}
+
+func postmanStructuredVersion(version interface{}) string {
+	structured, ok := version.(map[string]interface{})
+	if !ok {
+		return fmt.Sprint(version)
+	}
+	if identifier, ok := structured["identifier"]; ok {
+		return fmt.Sprint(identifier)
+	}
+	return fmt.Sprintf("%v.%v.%v", structured["major"], structured["minor"], structured["patch"])
+}
+
+func detectPrimaryFromContent(doc map[string]interface{}) (isPrimary bool, known bool) {
+	for _, key := range []string{"openapi", "swagger", "asyncapi"} {
+		if _, ok := doc[key]; ok {
+			return true, true
+		}
+	}
+	if apiVersion, ok := doc["apiVersion"].(string); ok && strings.HasPrefix(apiVersion, "mocks.microcks.io/") {
+		return false, true
+	}
+	return false, false
 }

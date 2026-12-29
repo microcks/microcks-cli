@@ -119,3 +119,26 @@ func TestImportDirectoryPrimaryOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestImportDirectoryClassifiesFilesFromContentOnce(t *testing.T) {
+	mockFS := &MockFileSystem{
+		Files: map[string]bool{
+			"/test":                        true,
+			"/test/payments-examples.yaml": false,
+			"/test/openapi-examples.yaml":  false,
+		},
+		Contents: map[string]string{
+			"/test/payments-examples.yaml": "openapi: 3.0.2\ninfo:\n  title: Payments\n",
+			"/test/openapi-examples.yaml":  "apiVersion: mocks.microcks.io/v1alpha1\nkind: APIExamples\n",
+		},
+	}
+	client := &orderedImportClient{}
+
+	result, err := ImportDirectory(client, mockFS, "/test", ImportConfig{})
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/test/payments-examples.yaml", "/test/openapi-examples.yaml"}, client.Uploaded)
+	assert.Equal(t, []bool{true, false}, client.primary)
+	assert.Equal(t, 2, result.SuccessCount)
+	assert.Equal(t, map[string]int{"/test/payments-examples.yaml": 1, "/test/openapi-examples.yaml": 1}, mockFS.Reads)
+}
