@@ -8,6 +8,9 @@ if [[ -z "$package" ]]; then
 fi
 package_split=(${package//\// })
 package_name=${package_split[${#package_split[@]}-1]}
+version=$(git describe --tags --dirty --always 2>/dev/null || echo unknown)
+commit=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
+ldflags="-X ${package}/version.Version=${version} -X ${package}/version.Commit=${commit}"
 
 platforms=("linux/amd64" "linux/arm64" "linux/386" "windows/amd64" "windows/386" "darwin/amd64" "darwin/arm64")
 
@@ -21,7 +24,7 @@ do
         output_name+='.exe'
     fi  
 
-    env GOOS=$GOOS GOARCH=$GOARCH go build -o ./build/_output/$output_name $package
+    env GOOS=$GOOS GOARCH=$GOARCH go build -ldflags "$ldflags" -o ./build/_output/$output_name $package
     if [ $? -ne 0 ]; then
         echo 'An error has occurred! Aborting the script execution...'
         exit 1

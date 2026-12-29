@@ -4,8 +4,11 @@ ADD . /app
 WORKDIR /app
 ARG TARGETOS
 ARG TARGETARCH
+ARG VERSION=1.0.3
+ARG COMMIT=unknown
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
-    go build -ldflags="-s -w" -o microcks github.com/microcks/microcks-cli
+    go build -ldflags="-s -w -X github.com/microcks/microcks-cli/version.Version=${VERSION} -X github.com/microcks/microcks-cli/version.Commit=${COMMIT}" \
+    -o microcks github.com/microcks/microcks-cli
     
 # Build image
 FROM registry.access.redhat.com/ubi9/ubi-minimal:9.7-1778562320
