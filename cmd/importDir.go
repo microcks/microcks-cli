@@ -33,8 +33,9 @@ type MicrocksClient interface {
 }
 
 type FileType struct {
-	Extension string
-	IsPrimary bool
+	Extension         string
+	IsPrimary         bool
+	PostmanCollection bool
 }
 
 type ImportResult struct {
@@ -221,8 +222,12 @@ func ImportDirectory(client MicrocksClient, fs FileSystem, dirPath string, confi
 	fileTypes := make(map[string]FileType, len(files))
 	var primary, secondary []string
 	for _, file := range files {
-		fileTypes[file] = detectFileType(fs, file)
-		if fileTypes[file].IsPrimary {
+		fileType := detectFileType(fs, file)
+		if fileType.PostmanCollection {
+			fileType.IsPrimary = true
+		}
+		fileTypes[file] = fileType
+		if fileType.IsPrimary {
 			primary = append(primary, file)
 		} else {
 			secondary = append(secondary, file)
@@ -314,8 +319,12 @@ func detectFileType(fs FileSystem, filePath string) FileType {
 	fileName := strings.ToLower(filepath.Base(filePath))
 	ext := filepath.Ext(filePath)
 
-	if isPrimary, known := detectPrimaryFromContent(fs, filePath); known {
+	content := readContent(fs, filePath)
+	if isPrimary, known := detectPrimaryFromContent(content); known {
 		return FileType{Extension: ext, IsPrimary: isPrimary}
+	}
+	if isPostmanCollection(content) {
+		return FileType{Extension: ext, IsPrimary: false, PostmanCollection: true}
 	}
 
 	// Default to primary for most files
@@ -336,15 +345,29 @@ func detectFileType(fs FileSystem, filePath string) FileType {
 	}
 }
 
-func detectPrimaryFromContent(fs FileSystem, filePath string) (isPrimary bool, known bool) {
+func readContent(fs FileSystem, filePath string) map[string]interface{} {
 	data, err := fs.ReadFile(filePath)
 	if err != nil {
-		return false, false
+		return nil
 	}
 	var doc map[string]interface{}
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return false, false
+		return nil
 	}
+	return doc
+}
+
+func isPostmanCollection(doc map[string]interface{}) bool {
+	info, ok := doc["info"].(map[string]interface{})
+	if !ok {
+		return false
+	}
+	_, hasID := info["_postman_id"]
+	schema, _ := info["schema"].(string)
+	return hasID || strings.Contains(schema, "schema.getpostman.com")
+}
+
+func detectPrimaryFromContent(doc map[string]interface{}) (isPrimary bool, known bool) {
 	for _, key := range []string{"openapi", "swagger", "asyncapi"} {
 		if _, ok := doc[key]; ok {
 			return true, true
