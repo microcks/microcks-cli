@@ -36,6 +36,7 @@ type FileType struct {
 	Extension         string
 	IsPrimary         bool
 	PostmanCollection bool
+	Service           string
 }
 
 type ImportResult struct {
@@ -220,13 +221,20 @@ func ImportDirectory(client MicrocksClient, fs FileSystem, dirPath string, confi
 
 	// Secondary artifacts can only enrich API definitions that already exist.
 	fileTypes := make(map[string]FileType, len(files))
+	primaryServices := map[string]bool{}
+	for _, file := range files {
+		fileTypes[file] = detectFileType(fs, file)
+		if fileTypes[file].IsPrimary {
+			primaryServices[fileTypes[file].Service] = true
+		}
+	}
 	var primary, secondary []string
 	for _, file := range files {
-		fileType := detectFileType(fs, file)
-		if fileType.PostmanCollection {
+		fileType := fileTypes[file]
+		if fileType.PostmanCollection && !primaryServices[fileType.Service] {
 			fileType.IsPrimary = true
+			fileTypes[file] = fileType
 		}
-		fileTypes[file] = fileType
 		if fileType.IsPrimary {
 			primary = append(primary, file)
 		} else {
@@ -321,10 +329,10 @@ func detectFileType(fs FileSystem, filePath string) FileType {
 
 	content := readContent(fs, filePath)
 	if isPrimary, known := detectPrimaryFromContent(content); known {
-		return FileType{Extension: ext, IsPrimary: isPrimary}
+		return FileType{Extension: ext, IsPrimary: isPrimary, Service: specService(content)}
 	}
 	if isPostmanCollection(content) {
-		return FileType{Extension: ext, IsPrimary: false, PostmanCollection: true}
+		return FileType{Extension: ext, IsPrimary: false, PostmanCollection: true, Service: postmanService(content)}
 	}
 
 	// Default to primary for most files
@@ -365,6 +373,28 @@ func isPostmanCollection(doc map[string]interface{}) bool {
 	_, hasID := info["_postman_id"]
 	schema, _ := info["schema"].(string)
 	return hasID || strings.Contains(schema, "schema.getpostman.com")
+}
+
+func serviceKey(name, version string) string {
+	return name + ":" + version
+}
+
+func specService(doc map[string]interface{}) string {
+	info, _ := doc["info"].(map[string]interface{})
+	title, _ := info["title"].(string)
+	version, _ := info["version"].(string)
+	return serviceKey(title, version)
+}
+
+func postmanService(doc map[string]interface{}) string {
+	info, _ := doc["info"].(map[string]interface{})
+	name, _ := info["name"].(string)
+	description, _ := info["description"].(string)
+	version := ""
+	if idx := strings.Index(description, "version="); idx >= 0 {
+		version = strings.TrimPrefix(strings.Fields(description[idx:])[0], "version=")
+	}
+	return serviceKey(name, version)
 }
 
 func detectPrimaryFromContent(doc map[string]interface{}) (isPrimary bool, known bool) {

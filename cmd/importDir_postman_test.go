@@ -64,6 +64,14 @@ func TestImportDirectoryPostmanCollections(t *testing.T) {
 			},
 			wantPrimary: map[string]bool{"petstore.postman_collection.json": true},
 		},
+		{
+			name: "collection completing an OpenAPI spec in the directory stays secondary",
+			files: map[string]string{
+				"petstore.yaml": "openapi: 3.0.2\ninfo:\n  title: Petstore API\n  version: '1.0'\n",
+				"petstore.json": postmanCollection("Petstore API", "version=1.0 - Pets"),
+			},
+			wantPrimary: map[string]bool{"petstore.yaml": true, "petstore.json": false},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
