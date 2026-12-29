@@ -327,9 +327,9 @@ func detectFileType(fs FileSystem, filePath string) FileType {
 	fileName := strings.ToLower(filepath.Base(filePath))
 	ext := filepath.Ext(filePath)
 
-	content := readContent(fs, filePath)
+	content, spec := readContent(fs, filePath)
 	if isPrimary, known := detectPrimaryFromContent(content); known {
-		return FileType{Extension: ext, IsPrimary: isPrimary, Service: specService(content)}
+		return FileType{Extension: ext, IsPrimary: isPrimary, Service: serviceKey(spec.Info.Title, spec.Info.Version)}
 	}
 	if isPostmanCollection(content) {
 		return FileType{Extension: ext, IsPrimary: false, PostmanCollection: true, Service: postmanService(content)}
@@ -353,16 +353,25 @@ func detectFileType(fs FileSystem, filePath string) FileType {
 	}
 }
 
-func readContent(fs FileSystem, filePath string) map[string]interface{} {
+type specInfo struct {
+	Info struct {
+		Title   string `yaml:"title"`
+		Version string `yaml:"version"`
+	} `yaml:"info"`
+}
+
+func readContent(fs FileSystem, filePath string) (map[string]interface{}, specInfo) {
+	var spec specInfo
 	data, err := fs.ReadFile(filePath)
 	if err != nil {
-		return nil
+		return nil, spec
 	}
 	var doc map[string]interface{}
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil
+		return nil, spec
 	}
-	return doc
+	_ = yaml.Unmarshal(data, &spec)
+	return doc, spec
 }
 
 func isPostmanCollection(doc map[string]interface{}) bool {
@@ -377,13 +386,6 @@ func isPostmanCollection(doc map[string]interface{}) bool {
 
 func serviceKey(name, version string) string {
 	return name + ":" + version
-}
-
-func specService(doc map[string]interface{}) string {
-	info, _ := doc["info"].(map[string]interface{})
-	title, _ := info["title"].(string)
-	version, _ := info["version"].(string)
-	return serviceKey(title, version)
 }
 
 func postmanService(doc map[string]interface{}) string {
