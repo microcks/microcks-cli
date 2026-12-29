@@ -148,6 +148,30 @@ func TestImportDirectoryPostmanCollections(t *testing.T) {
 			},
 			wantPrimary: map[string]bool{"hello.xml": true, "hello.json": false},
 		},
+		{
+			name: "collection identified only by its Postman schema is primary",
+			files: map[string]string{
+				"petstore-collection.json": `{"info":{"name":"Petstore API","description":"version=1.0 - Pets",` +
+					`"schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},"item":[]}`,
+			},
+			wantPrimary: map[string]bool{"petstore-collection.json": true},
+		},
+		{
+			name: "standalone collection with plain info.version is primary",
+			files: map[string]string{
+				"petstore.json": postmanCollectionWithVersion("Petstore API", `"1.0.0"`),
+			},
+			wantPrimary: map[string]bool{"petstore.json": true},
+		},
+		{
+			name: "collection info.version takes precedence over its description",
+			files: map[string]string{
+				"petstore.yaml": "openapi: 3.0.2\ninfo:\n  title: Petstore API\n  version: '1.0.0'\n",
+				"petstore.json": `{"info":{"_postman_id":"5f3c","name":"Petstore API","version":"2.0.0",` +
+					`"description":"version=1.0.0 - Pets"},"item":[]}`,
+			},
+			wantPrimary: map[string]bool{"petstore.yaml": true, "petstore.json": true},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
