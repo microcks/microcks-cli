@@ -22,9 +22,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/microcks/microcks-cli/pkg/config"
 )
 
 func TestServiceListCommandOutputsJSON(t *testing.T) {
@@ -109,4 +113,48 @@ func executeCLIForTest(t *testing.T, args ...string) (string, error) {
 		t.Fatalf("ReadAll returned error: %v", readErr)
 	}
 	return string(out), execErr
+}
+
+func TestCommandsFailFastOnBadCACertFile(t *testing.T) {
+	missingCA := filepath.Join(t.TempDir(), "missing-ca.crt")
+	t.Cleanup(func() { config.CaCertPaths = "" })
+
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "service list json", args: []string{"service", "list", "--output", "json"}},
+		{name: "test yaml", args: []string{"test", "Catalog API:1.0.0", "http://localhost:8080", "HTTP", "--output", "yaml"}},
+		{name: "test github-actions", args: []string{"test", "Catalog API:1.0.0", "http://localhost:8080", "HTTP", "--output", "github-actions"}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+			defer server.Close()
+
+			args := append(tc.args, "--microcksURL", server.URL, "--caCerts", missingCA)
+			out, err := executeCLIForTest(t, args...)
+
+			if err == nil {
+				t.Fatal("expected an error for a missing --caCerts file")
+			}
+			if !strings.Contains(err.Error(), "missing-ca.crt") {
+				t.Fatalf("error should name the CA file, got: %v", err)
+			}
+			if got := ExitCodeFor(err); got != 2 {
+				t.Fatalf("exit code = %d, want 2 (usage)", got)
+			}
+			if out != "" {
+				t.Fatalf("stdout must stay empty, got: %q", out)
+			}
+			if n := requests.Load(); n != 0 {
+				t.Fatalf("no request should reach the server, got %d", n)
+			}
+		})
+	}
 }

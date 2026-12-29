@@ -84,7 +84,8 @@ func isSensitiveKey(key string) bool {
 }
 
 // CreateTLSConfig wraps the creation of tls.Config object for use with HTTP Client for example.
-func CreateTLSConfig() *tls.Config {
+// It returns an error if a file listed in CaCertPaths cannot be read or holds no valid PEM certificate.
+func CreateTLSConfig() (*tls.Config, error) {
 	tlsConfig := &tls.Config{}
 	if InsecureTLS {
 		tlsConfig.InsecureSkipVerify = true
@@ -102,17 +103,17 @@ func CreateTLSConfig() *tls.Config {
 			// #nosec G304 -- f is a CA cert file path supplied by the user via --caCertPaths flag; reading it is the intended behavior.
 			certs, err := os.ReadFile(f)
 			if err != nil {
-				fmt.Println("Unable to read cert file from CaCertPaths: " + f)
+				return nil, fmt.Errorf("unable to read CA certificate file: %w", err)
 			}
 
 			// Append our cert to the system pool
 			if ok := rootCAs.AppendCertsFromPEM(certs); !ok {
-				fmt.Println("Unable to append cert file from CaCertPaths: " + f)
+				return nil, fmt.Errorf("CA certificate file %s contains no valid PEM certificate", f)
 			}
 		}
 		tlsConfig.RootCAs = rootCAs
 	}
-	return tlsConfig
+	return tlsConfig, nil
 }
 
 // DumpRequestIfRequired takes care of dumping request if configured that way
