@@ -357,7 +357,7 @@ func (c *microcksClient) refreshAuthToken(localCfg *config.LocalConfig, ctxName,
 		// No access token stored — user needs to log in.
 		return errors.Wrapf(errors.KindUsage, "not authenticated. Run `microcks login` first")
 	}
-	needsRefresh, err := accessTokenNeedsRefresh(configCtx.User.AuthToken)
+	needsRefresh, err := accessTokenNeedsRefresh(configCtx.User.AuthToken) 
 	if err != nil {
 		return err
 	}
