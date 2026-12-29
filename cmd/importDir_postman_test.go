@@ -29,6 +29,11 @@ func postmanCollection(name, description string) string {
 		`","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},"item":[]}`
 }
 
+func postmanCollectionWithVersion(name, version string) string {
+	return `{"info":{"_postman_id":"5f3c","name":"` + name + `","version":` + version +
+		`,"schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},"item":[]}`
+}
+
 func uploadsByPrimaryFlag(t *testing.T, files map[string]string) map[string]bool {
 	t.Helper()
 	dir := t.TempDir()
@@ -95,6 +100,30 @@ func TestImportDirectoryPostmanCollections(t *testing.T) {
 				"events.json": postmanCollection("User Events", "version=0.1.0 - Events"),
 			},
 			wantPrimary: map[string]bool{"events.yaml": true, "events.json": false},
+		},
+		{
+			name: "collection with plain info.version completing a spec stays secondary",
+			files: map[string]string{
+				"petstore.yaml": "openapi: 3.0.2\ninfo:\n  title: Petstore API\n  version: '1.0.0'\n",
+				"petstore.json": postmanCollectionWithVersion("Petstore API", `"1.0.0"`),
+			},
+			wantPrimary: map[string]bool{"petstore.yaml": true, "petstore.json": false},
+		},
+		{
+			name: "collection with structured info.version completing a spec stays secondary",
+			files: map[string]string{
+				"petstore.yaml": "openapi: 3.0.2\ninfo:\n  title: Petstore API\n  version: '1.0.0'\n",
+				"petstore.json": postmanCollectionWithVersion("Petstore API", `{"major":1,"minor":0,"patch":0}`),
+			},
+			wantPrimary: map[string]bool{"petstore.yaml": true, "petstore.json": false},
+		},
+		{
+			name: "collection with info.version identifier completing a spec stays secondary",
+			files: map[string]string{
+				"petstore.yaml": "openapi: 3.0.2\ninfo:\n  title: Petstore API\n  version: '1.0.0'\n",
+				"petstore.json": postmanCollectionWithVersion("Petstore API", `{"identifier":"1.0.0"}`),
+			},
+			wantPrimary: map[string]bool{"petstore.yaml": true, "petstore.json": false},
 		},
 	}
 	for _, tt := range tests {
