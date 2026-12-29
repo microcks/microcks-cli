@@ -220,23 +220,10 @@ func ImportDirectory(client MicrocksClient, fs FileSystem, dirPath string, confi
 	}
 
 	// Secondary artifacts can only enrich API definitions that already exist.
-	fileTypes := make(map[string]FileType, len(files))
-	primaryServices := map[string]bool{}
-	for _, file := range files {
-		fileTypes[file] = detectFileType(fs, file)
-		if fileTypes[file].IsPrimary {
-			primaryServices[fileTypes[file].Service] = true
-		}
-	}
-	unknownPrimary := primaryServices[""]
+	fileTypes := classifyFiles(fs, files)
 	var primary, secondary []string
 	for _, file := range files {
-		fileType := fileTypes[file]
-		if fileType.PostmanCollection && fileType.Service != "" && !unknownPrimary && !primaryServices[fileType.Service] {
-			fileType.IsPrimary = true
-			fileTypes[file] = fileType
-		}
-		if fileType.IsPrimary {
+		if fileTypes[file].IsPrimary {
 			primary = append(primary, file)
 		} else {
 			secondary = append(secondary, file)
@@ -322,6 +309,31 @@ func findSpecificationFiles(fs FileSystem, dirPath string, recursive bool, patte
 
 	err := fs.Walk(dirPath, walkFunc)
 	return files, err
+}
+
+// classifyFiles detects each file type once, then imports a Postman collection as
+// primary when the directory holds no primary artifact for the service it would complete.
+func classifyFiles(fs FileSystem, files []string) map[string]FileType {
+	fileTypes := make(map[string]FileType, len(files))
+	primaryServices := map[string]bool{}
+	for _, file := range files {
+		fileTypes[file] = detectFileType(fs, file)
+		if fileTypes[file].IsPrimary {
+			primaryServices[fileTypes[file].Service] = true
+		}
+	}
+	for file, fileType := range fileTypes {
+		if completesNoKnownService(fileType, primaryServices) {
+			fileType.IsPrimary = true
+			fileTypes[file] = fileType
+		}
+	}
+	return fileTypes
+}
+
+func completesNoKnownService(fileType FileType, primaryServices map[string]bool) bool {
+	unknownPrimary := primaryServices[""]
+	return fileType.PostmanCollection && fileType.Service != "" && !unknownPrimary && !primaryServices[fileType.Service]
 }
 
 func detectFileType(fs FileSystem, filePath string) FileType {
