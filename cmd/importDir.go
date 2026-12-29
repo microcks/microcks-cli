@@ -389,12 +389,26 @@ func specService(doc map[string]interface{}) string {
 func postmanService(doc map[string]interface{}) string {
 	info, _ := doc["info"].(map[string]interface{})
 	name, _ := info["name"].(string)
+	if version, ok := info["version"]; ok {
+		return serviceKey(name, postmanStructuredVersion(version))
+	}
 	description, _ := info["description"].(string)
 	version := ""
 	if idx := strings.Index(description, "version="); idx >= 0 {
 		version = strings.TrimPrefix(strings.Fields(description[idx:])[0], "version=")
 	}
 	return serviceKey(name, version)
+}
+
+func postmanStructuredVersion(version interface{}) string {
+	structured, ok := version.(map[string]interface{})
+	if !ok {
+		return fmt.Sprint(version)
+	}
+	if identifier, ok := structured["identifier"]; ok {
+		return fmt.Sprint(identifier)
+	}
+	return fmt.Sprintf("%v.%v.%v", structured["major"], structured["minor"], structured["patch"])
 }
 
 func detectPrimaryFromContent(doc map[string]interface{}) (isPrimary bool, known bool) {
