@@ -133,3 +133,78 @@ func TestTestCommandValidatesFilteredOperationsEarly(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot read --artifact file")
 }
+
+func TestParseWaitFor(t *testing.T) {
+	tests := []struct {
+		name      string
+		waitFor   string
+		want      int64
+		wantError bool
+		errSubstr string
+	}{
+		{name: "milliseconds", waitFor: "500milli", want: 500},
+		{name: "seconds", waitFor: "5sec", want: 5000},
+		{name: "minutes", waitFor: "2min", want: 120000},
+		{name: "leading zero 08sec", waitFor: "08sec", want: 8000},
+		{name: "leading zero 09milli", waitFor: "09milli", want: 9},
+		{name: "missing unit", waitFor: "5", wantError: true, errSubstr: "format is wrong"},
+		{name: "unsupported unit", waitFor: "5hr", wantError: true, errSubstr: "format is wrong"},
+		{name: "empty value", waitFor: "", wantError: true, errSubstr: "format is wrong"},
+		{name: "empty numeric prefix", waitFor: "sec", wantError: true, errSubstr: "not a valid number"},
+		{name: "non-numeric prefix", waitFor: "abcsec", wantError: true, errSubstr: "not a valid number"},
+		{name: "hex prefix rejected", waitFor: "0x10sec", wantError: true, errSubstr: "not a valid number"},
+		{name: "zero seconds", waitFor: "0sec", wantError: true, errSubstr: "must be a positive duration"},
+		{name: "zero millis", waitFor: "0milli", wantError: true, errSubstr: "must be a positive duration"},
+		{name: "negative seconds", waitFor: "-15sec", wantError: true, errSubstr: "must be a positive duration"},
+		{name: "negative millis", waitFor: "-1milli", wantError: true, errSubstr: "must be a positive duration"},
+		{name: "negative minutes", waitFor: "-1min", wantError: true, errSubstr: "must be a positive duration"},
+		{name: "overflow seconds", waitFor: "9223372036854775807sec", wantError: true, errSubstr: "out of range"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseWaitFor(tt.waitFor)
+			if tt.wantError {
+				require.Error(t, err)
+				assert.Equal(t, errors.KindUsage, errors.KindOf(err))
+				assert.Equal(t, 2, ExitCodeFor(err))
+				assert.Contains(t, err.Error(), tt.errSubstr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestTestCommandWaitForValidation(t *testing.T) {
+	for _, invalid := range []string{"0sec", "-15sec", "abcsec"} {
+		t.Run("rejects "+invalid, func(t *testing.T) {
+			_, err := executeCLIForTest(
+				t,
+				"test",
+				"MyAPI:1.0",
+				"http://localhost:8080",
+				"OPEN_API_SCHEMA",
+				"--waitFor", invalid,
+			)
+			require.Error(t, err)
+			assert.Equal(t, errors.KindUsage, errors.KindOf(err))
+			assert.Equal(t, 2, ExitCodeFor(err))
+		})
+	}
+
+	// Leading zero duration passes validation and reaches downstream checks.
+	_, err := executeCLIForTest(
+		t,
+		"test",
+		"MyAPI:1.0",
+		"http://localhost:8080",
+		"OPEN_API_SCHEMA",
+		"--waitFor", "08sec",
+		"--dry-run",
+		"--artifact", "does-not-exist.yaml",
+	)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cannot read --artifact file")
+}

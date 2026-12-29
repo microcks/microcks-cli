@@ -17,6 +17,7 @@ package cmd
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -77,8 +78,9 @@ func NewTestCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command {
 			}
 
 			// Validate presence and values of flags.
-			if !strings.HasSuffix(waitFor, "milli") && !strings.HasSuffix(waitFor, "sec") && !strings.HasSuffix(waitFor, "min") {
-				return errors.Wrapf(errors.KindUsage, "--waitFor format is wrong. Accepted units are: milli, sec, min (e.g. 500milli, 30sec, 5min)")
+			waitForMilliseconds, err := parseWaitFor(waitFor)
+			if err != nil {
+				return err
 			}
 
 			if !output.IsValid(outputFormat) {
@@ -87,28 +89,6 @@ func NewTestCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command {
 
 			if _, err := connectors.ParseFilteredOperations(filteredOperations); err != nil {
 				return err
-			}
-
-			// Compute time to wait in milliseconds.
-			var waitForMilliseconds int64
-			if strings.HasSuffix(waitFor, "milli") {
-				n, err := strconv.ParseInt(waitFor[:len(waitFor)-5], 0, 64)
-				if err != nil {
-					return errors.Wrapf(errors.KindUsage, "--waitFor value %q is not a valid number", waitFor)
-				}
-				waitForMilliseconds = n
-			} else if strings.HasSuffix(waitFor, "sec") {
-				n, err := strconv.ParseInt(waitFor[:len(waitFor)-3], 0, 64)
-				if err != nil {
-					return errors.Wrapf(errors.KindUsage, "--waitFor value %q is not a valid number", waitFor)
-				}
-				waitForMilliseconds = n * 1000
-			} else if strings.HasSuffix(waitFor, "min") {
-				n, err := strconv.ParseInt(waitFor[:len(waitFor)-3], 0, 64)
-				if err != nil {
-					return errors.Wrapf(errors.KindUsage, "--waitFor value %q is not a valid number", waitFor)
-				}
-				waitForMilliseconds = n * 60 * 1000
 			}
 
 			params := testParams{
@@ -192,4 +172,36 @@ func validateTestEndpoint(testEndpoint string) error {
 		return errors.Wrapf(errors.KindUsage, "invalid test endpoint %q: must be a valid http:// or https:// URL", testEndpoint)
 	}
 	return nil
+}
+
+func parseWaitFor(waitFor string) (int64, error) {
+	var raw string
+	var multiplier int64
+
+	switch {
+	case strings.HasSuffix(waitFor, "milli"):
+		raw = strings.TrimSuffix(waitFor, "milli")
+		multiplier = 1
+	case strings.HasSuffix(waitFor, "sec"):
+		raw = strings.TrimSuffix(waitFor, "sec")
+		multiplier = 1000
+	case strings.HasSuffix(waitFor, "min"):
+		raw = strings.TrimSuffix(waitFor, "min")
+		multiplier = 60 * 1000
+	default:
+		return 0, errors.Wrapf(errors.KindUsage, "--waitFor format is wrong. Accepted units are: milli, sec, min (e.g. 500milli, 30sec, 5min)")
+	}
+
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, errors.Wrapf(errors.KindUsage, "--waitFor value %q is not a valid number", waitFor)
+	}
+	if n <= 0 {
+		return 0, errors.Wrapf(errors.KindUsage, "--waitFor value %q must be a positive duration", waitFor)
+	}
+	if n > math.MaxInt64/multiplier {
+		return 0, errors.Wrapf(errors.KindUsage, "--waitFor value %q is out of range", waitFor)
+	}
+
+	return n * multiplier, nil
 }
