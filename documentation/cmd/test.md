@@ -33,6 +33,10 @@ microcks test list --serviceId <service-id> --output json
 
 # Get a full test result as JSON
 microcks test get <test-result-id> --output json
+
+# Write a test result to a file
+microcks test hello-api:1.0.0 http://localhost:8080/api HTTP \
+        --output json --output-file result.json
 ```
 
 ### Runner Options
@@ -49,6 +53,7 @@ One of:
 | `--operationsHeaders`  | Custom headers for operations as JSON string                                        |
 | `--oAuth2Context`      | OAuth2 client context as JSON string                                                |
 | `--output`             | Output format: `text` (default), `json`, `yaml`, or `github-actions`                |
+| `--output-file`        | Write the test result to a file instead of stdout                                   |
 
 ### `test list` and `test get` Options
 | Flag          | Description                                      |
@@ -84,3 +89,6 @@ test result to stdout while progress and diagnostics go to stderr. Dry-run
 watch mode writes one JSON event per line. Consumers should require
 `test.dry-run.watch.events.json` and handle `ready`, `imported`, `test-result`,
 `waiting`, `error`, and `stopped`.
+
+`--output-file` writes the completed test result to the specified file instead
+of stdout. The file is written in the format selected by `--output`.
