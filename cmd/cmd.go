@@ -60,6 +60,7 @@ func NewCommand() (*cobra.Command, error) {
 	command.AddCommand(NewStartCommand(&clientOpts))
 	command.AddCommand(NewStopCommand(&clientOpts))
 	command.AddCommand(NewContextCommand(&clientOpts))
+	command.AddCommand(NewConfigCommand(&clientOpts))
 	command.AddCommand(NewLoginCommand(&clientOpts))
 	command.AddCommand(NewLogoutCommand(&clientOpts))
 
