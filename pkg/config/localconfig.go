@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/microcks/microcks-cli/pkg/errors"
 	configUtil "github.com/microcks/microcks-cli/pkg/util"
 )
 
@@ -104,6 +105,9 @@ func ReadLocalConfig(path string) (*LocalConfig, error) {
 	err = configUtil.UnmarshalLocalFile(path, &config)
 	if os.IsNotExist(err) {
 		return nil, nil
+	}
+	if err != nil {
+		return nil, errors.Wrapf(errors.KindEnvironment, "reading config %s: %w", path, err)
 	}
 
 	err = ValidateLocalConfig(config)
@@ -438,6 +442,9 @@ func ReadLocalWatchConfig(path string) (*WatchConfig, error) {
 	err = configUtil.UnmarshalLocalFile(path, &config)
 	if os.IsNotExist(err) {
 		return nil, nil
+	}
+	if err != nil {
+		return nil, errors.Wrapf(errors.KindEnvironment, "reading config %s: %w", path, err)
 	}
 
 	return &config, nil

@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/microcks/microcks-cli/pkg/errors"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -666,4 +667,25 @@ func TestDumpResponseLeavesBodyReadable(t *testing.T) {
 	got, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	assert.Equal(t, body, string(got), "body was altered by dump")
+}
+
+func TestReadMalformedConfig(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "config")
+	watchPath := filepath.Join(tmpDir, "watch")
+
+	// A tab used for indentation is invalid YAML.
+	malformed := []byte("contexts:\n\t- name: ctx1\n")
+	require.NoError(t, os.WriteFile(configPath, malformed, 0o600))
+	require.NoError(t, os.WriteFile(watchPath, malformed, 0o600))
+
+	cfg, err := ReadLocalConfig(configPath)
+	assert.Error(t, err, "Should fail on malformed YAML")
+	assert.Nil(t, cfg)
+	assert.Equal(t, errors.KindEnvironment, errors.KindOf(err), "a malformed local config should match how the commands report config read failures")
+
+	wCfg, err := ReadLocalWatchConfig(watchPath)
+	assert.Error(t, err, "Should fail on malformed YAML")
+	assert.Nil(t, wCfg)
+	assert.Equal(t, errors.KindEnvironment, errors.KindOf(err), "a malformed local watch config should match how the commands report config read failures")
 }
