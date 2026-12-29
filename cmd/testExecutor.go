@@ -138,11 +138,18 @@ func renderTestResult(mc connectors.MicrocksClient, testResultID, format, output
 		}
 		file, err := os.OpenFile(outputFile, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 		if err != nil {
-			return fmt.Errorf("opening output file: %w", err)
+			return errors.Wrap(errors.KindEnvironment, fmt.Errorf("opening output file: %w", err))
 		}
-		defer file.Close()
 		if _, err := file.WriteString(rendered); err != nil {
-			return fmt.Errorf("writing output file: %w", err)
+			writeErr := errors.Wrap(errors.KindEnvironment, fmt.Errorf("writing output file: %w", err))
+			if closeErr := file.Close(); closeErr != nil {
+				return errors.Wrap(errors.KindEnvironment,
+					fmt.Errorf("%v; closing output file: %w", writeErr, closeErr))
+			}
+			return writeErr
+		}
+		if err := file.Close(); err != nil {
+			return errors.Wrap(errors.KindEnvironment, fmt.Errorf("closing output file: %w", err))
 		}
 	}
 	return nil
