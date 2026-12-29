@@ -1,0 +1,73 @@
+/*
+ * Copyright The Microcks Authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package cmd
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func postmanCollection(name, description string) string {
+	return `{"info":{"_postman_id":"5f3c","name":"` + name + `","description":"` + description +
+		`","schema":"https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},"item":[]}`
+}
+
+func uploadsByPrimaryFlag(t *testing.T, files map[string]string) map[string]bool {
+	t.Helper()
+	dir := t.TempDir()
+	for name, content := range files {
+		path := filepath.Join(dir, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0600))
+	}
+	client := &orderedImportClient{}
+
+	_, err := ImportDirectory(client, &RealFileSystem{}, dir, ImportConfig{})
+
+	require.NoError(t, err)
+	flags := make(map[string]bool, len(client.Uploaded))
+	for i, path := range client.Uploaded {
+		rel, err := filepath.Rel(dir, path)
+		require.NoError(t, err)
+		flags[rel] = client.primary[i]
+	}
+	return flags
+}
+
+func TestImportDirectoryPostmanCollections(t *testing.T) {
+	tests := []struct {
+		name        string
+		files       map[string]string
+		wantPrimary map[string]bool
+	}{
+		{
+			name: "standalone collection is imported as primary",
+			files: map[string]string{
+				"petstore.postman_collection.json": postmanCollection("Petstore API", "version=1.0 - Pets"),
+			},
+			wantPrimary: map[string]bool{"petstore.postman_collection.json": true},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.wantPrimary, uploadsByPrimaryFlag(t, tt.files))
+		})
+	}
+}
