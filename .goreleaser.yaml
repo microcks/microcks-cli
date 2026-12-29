@@ -3,6 +3,8 @@ version: 2
 builds:
   - main: ./main.go
     binary: microcks
+    ldflags:
+      - -s -w -X github.com/microcks/microcks-cli/version.Version={{.Version}} -X github.com/microcks/microcks-cli/version.Commit={{.ShortCommit}}
     env:
       - CGO_ENABLED=0
 

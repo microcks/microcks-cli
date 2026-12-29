@@ -16,10 +16,10 @@
 package version
 
 var (
-	Version = "unknown"
+	Version = "1.0.3"
 	Commit  = "unknown"
 )
 
 func Info() string {
-	return "Microcks CLI " + Version + "\nCommit: " + Commit
+	return "Microcks-CLI " + Version + "\nCommit: " + Commit
 }
