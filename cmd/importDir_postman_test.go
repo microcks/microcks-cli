@@ -133,6 +133,21 @@ func TestImportDirectoryPostmanCollections(t *testing.T) {
 			},
 			wantPrimary: map[string]bool{"petstore.yaml": true, "petstore.json": false},
 		},
+		{
+			name: "collection without a version stays secondary",
+			files: map[string]string{
+				"petstore.json": postmanCollection("Petstore API", "Pets"),
+			},
+			wantPrimary: map[string]bool{"petstore.json": false},
+		},
+		{
+			name: "collection next to a primary of unknown service stays secondary",
+			files: map[string]string{
+				"hello.xml":  `<?xml version="1.0"?><con:soapui-project name="HelloService" xmlns:con="http://eviware.com/soapui/config"/>`,
+				"hello.json": postmanCollection("HelloService", "version=0.9 - Hello"),
+			},
+			wantPrimary: map[string]bool{"hello.xml": true, "hello.json": false},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
