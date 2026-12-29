@@ -134,66 +134,73 @@ func NewImportCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command
 			}
 
 			// Handle multiple specification files separated by comma.
-			sepSpecificationFiles := strings.Split(specificationFiles, ",")
-			results := make([]artifactImportResult, 0, len(sepSpecificationFiles))
-			for _, f := range sepSpecificationFiles {
-				f, mainArtifact := parseImportFileArg(f)
-				var err error
-
-				// Try uploading this artifact.
-				msg, err := mc.UploadArtifact(f, mainArtifact)
-				if err != nil {
-					return err
+			results := importArtifacts(mc, specificationFiles)
+			for _, result := range results {
+				if result.Error != "" || !watch {
+					continue
 				}
-				action := "discovered"
-				if !mainArtifact {
-					action = "completed"
-				}
-				results = append(results, artifactImportResult{
-					File: f, ID: msg, Primary: mainArtifact, Action: action,
-				})
-				if outputFormat == "text" {
-					if _, err := fmt.Printf("Microcks has %s '%s'\n", action, msg); err != nil {
-						return errors.Wrap(errors.KindEnvironment, err)
-					}
-				}
+				f := result.File
+				mainArtifact := result.Primary
 
 				// If watch flag is provided, update watch config.
-				if watch {
-					watchFile, err := config.DefaultLocalWatchPath()
-					if err != nil {
+				watchFile, err := config.DefaultLocalWatchPath()
+				if err != nil {
+					return errors.Wrap(errors.KindEnvironment, err)
+				}
+
+				watchCfg, err := config.ReadLocalWatchConfig(watchFile)
+				if err != nil {
+					return errors.Wrap(errors.KindEnvironment, err)
+				}
+				if watchCfg == nil {
+					watchCfg = &config.WatchConfig{}
+				}
+
+				// Normalize file path to match the watcher fsnotify events format.
+				f = filepath.Clean(f)
+
+				// Upsert entry.
+				if err := watchCfg.UpsertEntry(config.WatchEntry{
+					FilePath:     f,
+					Context:      []string{globalClientOpts.Context},
+					MainArtifact: mainArtifact,
+				}); err != nil {
+					return errors.Wrap(errors.KindEnvironment, err)
+				}
+
+				// Write watch file.
+				if err := config.WriteLocalWatchConfig(*watchCfg, watchFile); err != nil {
+					return errors.Wrap(errors.KindEnvironment, err)
+				}
+			}
+			if outputFormat == "text" {
+				succeeded := 0
+				for _, result := range results {
+					if result.Error != "" {
+						if _, err := fmt.Printf("Importing '%s'... failed: %s\n", result.File, result.Error); err != nil {
+							return errors.Wrap(errors.KindEnvironment, err)
+						}
+						continue
+					}
+					succeeded++
+					if _, err := fmt.Printf("Importing '%s'... success\n", result.File); err != nil {
 						return errors.Wrap(errors.KindEnvironment, err)
 					}
-
-					watchCfg, err := config.ReadLocalWatchConfig(watchFile)
-					if err != nil {
-						return errors.Wrap(errors.KindEnvironment, err)
-					}
-					if watchCfg == nil {
-						watchCfg = &config.WatchConfig{}
-					}
-
-					// Normalize file path to match the watcher fsnotify events format.
-					f = filepath.Clean(f)
-
-					// Upsert entry.
-					if err := watchCfg.UpsertEntry(config.WatchEntry{
-						FilePath:     f,
-						Context:      []string{globalClientOpts.Context},
-						MainArtifact: mainArtifact,
-					}); err != nil {
-						return errors.Wrap(errors.KindEnvironment, err)
-					}
-
-					// Write watch file.
-					if err := config.WriteLocalWatchConfig(*watchCfg, watchFile); err != nil {
-						return errors.Wrap(errors.KindEnvironment, err)
-					}
+				}
+				if _, err := fmt.Printf("\nImport completed: %d succeeded, %d failed\n", succeeded, len(results)-succeeded); err != nil {
+					return errors.Wrap(errors.KindEnvironment, err)
 				}
 			}
 
 			// Start watcher if --watch flag is provided.
-			if watch {
+			failed := false
+			for _, result := range results {
+				if result.Error != "" {
+					failed = true
+					break
+				}
+			}
+			if watch && !failed {
 				watchFile, err := config.DefaultLocalWatchPath()
 				if err != nil {
 					return errors.Wrap(errors.KindEnvironment, err)
@@ -210,7 +217,12 @@ func NewImportCommand(globalClientOpts *connectors.ClientOptions) *cobra.Command
 				wm.RunContext(cmd.Context())
 			}
 			if outputFormat == "json" {
-				return errors.Wrap(errors.KindEnvironment, output.WriteJSON(os.Stdout, results))
+				if err := output.WriteJSON(os.Stdout, results); err != nil {
+					return errors.Wrap(errors.KindEnvironment, err)
+				}
+			}
+			if failed {
+				return errors.ErrTestFailed
 			}
 			return nil
 		},
@@ -226,4 +238,32 @@ type artifactImportResult struct {
 	ID      string `json:"id"`
 	Primary bool   `json:"primary"`
 	Action  string `json:"action"`
+	Error   string `json:"error,omitempty"`
+}
+
+type artifactUploader interface {
+	UploadArtifact(specificationFilePath string, mainArtifact bool) (string, error)
+}
+
+func importArtifacts(client artifactUploader, specificationFiles string) []artifactImportResult {
+	sepSpecificationFiles := strings.Split(specificationFiles, ",")
+	results := make([]artifactImportResult, 0, len(sepSpecificationFiles))
+	for _, f := range sepSpecificationFiles {
+		f, mainArtifact := parseImportFileArg(f)
+		msg, err := client.UploadArtifact(f, mainArtifact)
+		if err != nil {
+			results = append(results, artifactImportResult{
+				File: f, Primary: mainArtifact, Error: err.Error(),
+			})
+			continue
+		}
+		action := "discovered"
+		if !mainArtifact {
+			action = "completed"
+		}
+		results = append(results, artifactImportResult{
+			File: f, ID: msg, Primary: mainArtifact, Action: action,
+		})
+	}
+	return results
 }
