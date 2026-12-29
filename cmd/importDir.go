@@ -228,10 +228,11 @@ func ImportDirectory(client MicrocksClient, fs FileSystem, dirPath string, confi
 			primaryServices[fileTypes[file].Service] = true
 		}
 	}
+	unknownPrimary := primaryServices[""]
 	var primary, secondary []string
 	for _, file := range files {
 		fileType := fileTypes[file]
-		if fileType.PostmanCollection && !primaryServices[fileType.Service] {
+		if fileType.PostmanCollection && fileType.Service != "" && !unknownPrimary && !primaryServices[fileType.Service] {
 			fileType.IsPrimary = true
 			fileTypes[file] = fileType
 		}
@@ -391,15 +392,23 @@ func serviceKey(name, version string) string {
 func postmanService(doc map[string]interface{}) string {
 	info, _ := doc["info"].(map[string]interface{})
 	name, _ := info["name"].(string)
-	if version, ok := info["version"]; ok {
-		return serviceKey(name, postmanStructuredVersion(version))
-	}
-	description, _ := info["description"].(string)
-	version := ""
-	if idx := strings.Index(description, "version="); idx >= 0 {
-		version = strings.TrimPrefix(strings.Fields(description[idx:])[0], "version=")
+	version := postmanVersion(info)
+	if version == "" {
+		return ""
 	}
 	return serviceKey(name, version)
+}
+
+func postmanVersion(info map[string]interface{}) string {
+	if version, ok := info["version"]; ok {
+		return postmanStructuredVersion(version)
+	}
+	description, _ := info["description"].(string)
+	idx := strings.Index(description, "version=")
+	if idx < 0 {
+		return ""
+	}
+	return strings.TrimPrefix(strings.Fields(description[idx:])[0], "version=")
 }
 
 func postmanStructuredVersion(version interface{}) string {
